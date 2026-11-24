@@ -5,56 +5,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Dashboard — KII Innovation Program</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
-<link rel="stylesheet" href="css/style.css?v=srv-39">
-<link rel="stylesheet" href="css/dashboards.css?v=srv-45">
+<link rel="stylesheet" href="css/style.css?v=srv-51">
+<link rel="stylesheet" href="css/dashboards.css?v=srv-51">
 </head>
-<body>
-<header class="topbar">
-  <div class="brand"><img src="asset/kii_logocl.png" alt="Kurdistan Innovation Institute" class="brand-logo"><div class="brand-txt">KII <span>Innovation Program</span></div></div>
+<body class="portal-dash">
+<header class="topbar staff-topbar">
+  <div class="brand"><img src="asset/kii_logocl.png" alt="Kurdistan Innovation Institute" class="brand-logo"><div class="brand-txt">KII <span data-i18n="Innovation Program">Innovation Program</span></div></div>
   <nav>
-    <span id="userName" style="margin-right:16px; font-size:.9rem;"></span>
-    <a href="#" id="logoutLink">Sign Out</a>
+    <span id="langSwitch"></span>
+    <span id="userName" class="topbar-user"></span>
+    <a href="#" id="logoutLink" data-i18n="Sign Out">Sign Out</a>
   </nav>
 </header>
 
 <div class="page applicant-journey">
-  <div class="journey-heading"><small>KII / Applicant portal</small><h1>My Application Journey</h1><p>Track the evaluation of your idea and the support that follows.</p></div>
+  <div class="journey-heading"><small data-i18n="KII / Applicant portal">KII / Applicant portal</small><h1 data-i18n="My Application Journey">My Application Journey</h1><p data-i18n="Track the evaluation of your idea and the support that follows.">Track the evaluation of your idea and the support that follows.</p></div>
   <div class="card">
-    <label for="ideaSelect">Choose your application</label>
+    <label for="ideaSelect" data-i18n="Choose your application">Choose your application</label>
     <select id="ideaSelect"></select>
-    <button class="btn btn-secondary mt-2" id="newIdeaBtn" type="button">+ Start another idea</button>
+    <button class="btn btn-secondary mt-2" id="newIdeaBtn" type="button" data-i18n="+ Start another idea">+ Start another idea</button>
   </div>
 
   <section id="journeyPanel" class="hidden">
     <div id="stageStepper"></div>
     <div class="journey-details"><div class="journey-summary">
-      <div><small>Current stage</small><strong id="dStage"></strong><small id="dStageDesc" class="sub2"></small></div>
-      <div><small>Current status</small><strong id="dState"></strong></div>
-      <div><small>Outcome</small><strong id="dOutcome"></strong></div>
+      <div><small data-i18n="Current stage">Current stage</small><strong id="dStage"></strong><small id="dStageDesc" class="sub2"></small></div>
+      <div><small data-i18n="Current status">Current status</small><strong id="dState"></strong></div>
+      <div><small data-i18n="Outcome">Outcome</small><strong id="dOutcome"></strong></div>
     </div><div id="journeyMilestones" class="hidden"></div></div>
-    <div class="journey-action"><b>Your next action</b><span id="journeyAction"></span></div>
+    <div class="journey-action"><b data-i18n="Your next action">Your next action</b><span id="journeyAction"></span></div>
   </section>
 
   <!-- Start an idea; its sector is selected in the application form. -->
   <div class="card hidden" id="categoryCard">
-    <h1>Start Your Application</h1>
-    <p class="sub">Complete nine steps to tell us about yourself, your innovation and the support you need.</p>
-    <button class="btn" id="startBtn">Start Application</button>
+    <h1 data-i18n="Start Your Application">Start Your Application</h1>
+    <p class="sub" data-i18n="Complete nine steps to tell us about yourself, your innovation and the support you need.">Complete nine steps to tell us about yourself, your innovation and the support you need.</p>
+    <button class="btn" id="startBtn" data-i18n="Start Application">Start Application</button>
   </div>
 
   <!-- Step 2: application summary -->
   <div class="card hidden" id="appCard">
-    <h1>My Application</h1>
-    <p class="sub">Your application details.</p>
+    <h1 data-i18n="My Application">My Application</h1>
+    <p class="sub" data-i18n="Your application details.">Your application details.</p>
     <div id="noticeBox"></div>
 
-    <div class="detail-row"><span class="k">Applicant</span><span class="v" id="dApplicant"></span></div>
-    <div class="detail-row"><span class="k">Category</span><span class="v" id="dCategory"></span></div>
-    <div class="detail-row"><span class="k">Started Date</span><span class="v" id="dStarted"></span></div>
-    <div class="detail-row"><span class="k">Status</span><span class="v"><span class="badge" id="dStatus"></span></span></div>
-    <div class="detail-row"><span class="k">Review Season</span><span class="v" id="dSeason"></span></div>
-    <div class="detail-row"><span class="k">Application ID</span><span class="v" id="dCode">&mdash;</span></div>
-    <div class="detail-row"><span class="k">Completion</span><span class="v" id="dCompletion"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Applicant">Applicant</span><span class="v" id="dApplicant"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Category">Category</span><span class="v" id="dCategory"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Started Date">Started Date</span><span class="v" id="dStarted"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Status">Status</span><span class="v"><span class="badge" id="dStatus"></span></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Review Season">Review Season</span><span class="v" id="dSeason"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Application ID">Application ID</span><span class="v" id="dCode">&mdash;</span></div>
+    <div class="detail-row"><span class="k" data-i18n="Completion">Completion</span><span class="v" id="dCompletion"></span></div>
 
     <div class="progress-wrap">
       <div class="progress-track"><div class="progress-fill" id="progressFill" style="width:0%"></div></div>
@@ -62,39 +63,39 @@
     </div>
 
     <div class="form-actions">
-      <button class="btn btn-danger" id="cancelBtn">Cancel Application</button>
-      <a class="btn btn-secondary hidden" id="pdfBtn" target="_blank" rel="noopener">Download PDF</a>
-      <a class="btn" id="openBtn">Open Application</a>
+      <button class="btn btn-danger" id="cancelBtn" data-i18n="Cancel Application">Cancel Application</button>
+      <a class="btn btn-secondary hidden" id="pdfBtn" target="_blank" rel="noopener" data-i18n="Download PDF">Download PDF</a>
+      <a class="btn" id="openBtn" data-i18n="Open Application">Open Application</a>
     </div>
   </div>
 
   <!-- Step 3: progress, tasks, messages -->
   <div id="trackerWrap" class="hidden">
     <div class="card hidden" id="msCard">
-      <h1>Project Milestones</h1>
-      <p class="sub">Submit a progress report for each milestone. Funding tranches are released after KII approves your report.</p>
+      <h1 data-i18n="Project Milestones">Project Milestones</h1>
+      <p class="sub" data-i18n="Submit a progress report for each milestone. Funding tranches are released after KII approves your report.">Submit a progress report for each milestone. Funding tranches are released after KII approves your report.</p>
       <div id="msList"></div>
     </div>
 
     <div class="card">
-      <h1>Tasks from KII Team</h1>
-      <p class="sub">Tasks assigned to you by the evaluation team — tick them when completed.</p>
+      <h1 data-i18n="Tasks from KII Team">Tasks from KII Team</h1>
+      <p class="sub" data-i18n="Tasks assigned to you by the evaluation team — tick them when completed.">Tasks assigned to you by the evaluation team — tick them when completed.</p>
       <div id="taskList"></div>
     </div>
 
     <div class="card">
-      <h1>Notifications</h1>
-      <p class="sub">Messages and email notifications sent to you.</p>
+      <h1 data-i18n="Notifications">Notifications</h1>
+      <p class="sub" data-i18n="Messages and email notifications sent to you.">Messages and email notifications sent to you.</p>
       <div id="notifList"></div>
     </div>
 
     <div class="card">
-      <h1>Chat — KII Evaluation Team <span id="chatBadge" class="nav-badge hidden"></span></h1>
+      <h1><span data-i18n="Chat — KII Evaluation Team">Chat — KII Evaluation Team</span> <span id="chatBadge" class="nav-badge hidden"></span></h1>
       <div class="chat-box" id="chatBox"></div>
       <form id="chatForm" class="chat-form">
-        <input type="text" name="text" placeholder="Write a message to the KII team…">
-        <label class="btn ghost sm" style="cursor:pointer" title="Attach file / image / video">📎<input type="file" name="files" multiple class="hidden"></label>
-        <button class="btn">Send</button>
+        <input type="text" name="text" data-i18n-ph="Write a message to the KII team…" placeholder="Write a message to the KII team…">
+        <label class="btn ghost sm" style="cursor:pointer" data-i18n-title="Attach file / image / video" title="Attach file / image / video">📎<input type="file" name="files" multiple class="hidden"></label>
+        <button class="btn" data-i18n="Send">Send</button>
         <div id="chatPicked" class="chat-picked"></div>
       </form>
     </div>
@@ -106,6 +107,7 @@
 <script src="js/server-sync.js?v=srv-45"></script>
 <script src="js/common.js?v=srv-39"></script>
 <script src="js/ams.js?v=srv-45"></script>
-<script src="js/dashboard.js?v=srv-50"></script>
+<script src="js/i18n.js?v=srv-51"></script>
+<script src="js/dashboard.js?v=srv-51"></script>
 </body>
 </html>

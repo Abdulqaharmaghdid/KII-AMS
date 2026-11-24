@@ -14,6 +14,7 @@ function page(html, query = "") {
   dom.window.TextEncoder = TextEncoder;
   new vm.Script(read("js/common.js") + ";window.KII = KII;").runInContext(dom.getInternalVMContext());
   dom.window.fetch = async () => ({ ok: true, text: async () => read("js/world-cities.csv") });
+  dom.window.eval(read("js/i18n.js"));
   dom.window.eval(read("js/application-locations.js"));
   return dom;
 }

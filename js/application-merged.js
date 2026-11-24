@@ -1,3 +1,4 @@
+const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, apply: () => {}, mountSwitcher: () => {}, translatePage: () => {} };
 /* KII merged application, version 2. Legacy submitted forms remain readable. */
 (async function () {
   "use strict";
@@ -384,7 +385,7 @@
     for (const f of fields) {
       if (!visible(f, d)) continue;
       const value = f.type === "file" ? asFiles(d.files?.[f.key]) : d[f.key];
-      const label = prefix + fLabel(f, d);
+      const label = prefix + KIII.t(fLabel(f, d));
       const empty = value == null || (typeof value === "string" && !value.trim()) || value === false || (Array.isArray(value) && !value.length);
       if (required(f, d) && empty) { errors.push(label + " is required."); continue; }
       if (empty) continue;
@@ -459,9 +460,9 @@
   function summary(fields, d = {}) {
     const answers = fields.filter(f => visible(f, d)).map(f => {
       const value = d[f.key];
-      if (f.type === "file") return { label: f.th || fLabel(f, d), files: asFiles(d.files?.[f.key]) };
-      if (f.type === "repeat") return { label: fLabel(f, d), rows: (value || []).map(row => f.rowMap ? f.rowMap(summary(f.fields, row)) : summary(f.fields, row)) };
-      return { label: f.th || fLabel(f, d), value: f.type === "checkbox" ? (value ? "Yes" : "No") : Array.isArray(value) ? value.join(", ") : String(value ?? "") };
+      if (f.type === "file") return { label: KIII.t(f.th || fLabel(f, d)), files: asFiles(d.files?.[f.key]) };
+      if (f.type === "repeat") return { label: KIII.t(fLabel(f, d)), rows: (value || []).map(row => f.rowMap ? f.rowMap(summary(f.fields, row)) : summary(f.fields, row)) };
+      return { label: KIII.t(f.th || fLabel(f, d)), value: f.type === "checkbox" ? (value ? "Yes" : "No") : Array.isArray(value) ? value.join(", ") : String(value ?? "") };
     });
     if (fields.some(f => f.key === "requirements") && financial(d)) {
       const cur = d.reqCurrency === "IQD" ? "IQD" : "USD";
@@ -509,7 +510,7 @@
     }
     let stream = null, recorder = null, chunks = [], tickTimer = null;
     const stopCamera = () => { clearInterval(tickTimer); tickTimer = null; stream?.getTracks().forEach(t => t.stop()); stream = null; };
-    const closePanel = () => { panel.hidden = true; preview.srcObject = null; stopCamera(); timerEl.textContent = ""; toggle.textContent = "Start recording"; };
+    const closePanel = () => { panel.hidden = true; preview.srcObject = null; stopCamera(); timerEl.textContent = ""; toggle.textContent = KIII.t("Start recording"); };
     open.addEventListener("click", async () => {
       if (stream) return closePanel();
       try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
@@ -535,7 +536,7 @@
         closePanel();
       };
       recorder.start();
-      toggle.textContent = "Stop recording";
+      toggle.textContent = KIII.t("Stop recording");
       const started = Date.now(), limit = f.seconds || 60;
       timerEl.textContent = `0 / ${limit} s`;
       tickTimer = setInterval(() => {
@@ -629,19 +630,19 @@
     widget.refreshChoices();
   }
   const chipSummary = (f, chosen) => (chosen.length
-    ? chosen.map(o => `<span class="choice-chip">${f.icons?.[o] ? `<span aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(o)}</span>`).join("")
+    ? chosen.map(o => `<span class="choice-chip">${f.icons?.[o] ? `<span aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(KIII.t(o))}</span>`).join("")
     : '<span class="hint">Select goals…</span>') + '<span class="search-toggle" aria-hidden="true">&#9662;</span>';
   function controls(f, d, path) {
     const value = d[f.key] ?? f.default ?? "";
     const id = "f-" + path.replaceAll(".", "-");
     const common = `id="${esc(id)}" data-key="${f.key}" ${f.max ? `maxlength="${f.max}"` : ""}`;
     if (f.type === "search") return searchControl(id, value, `data-key="${f.key}"`);
-    if (f.type === "textarea") return `<textarea ${common} rows="4">${esc(value)}</textarea><div class="hint char-meter">${String(value).length}${f.max ? " / " + f.max : ""} characters${f.min ? " · minimum " + f.min : ""}</div>`;
-    if (f.type === "select") return `<select ${common}><option value="">Select…</option>${options(f, d).map(o => `<option value="${esc(o)}" ${value === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-    if (f.type === "checkbox") return `<label class="checkbox-line"><input ${common} type="checkbox" ${value ? "checked" : ""}> ${esc(fLabel(f, d))}${required(f, d) ? ' <span class="req">*</span>' : ""}</label>`;
+    if (f.type === "textarea") return `<textarea ${common} rows="4">${esc(value)}</textarea><div class="hint char-meter">${String(value).length}${f.max ? " / " + f.max : ""} ${KIII.t("characters")}${f.min ? " · " + KIII.t("minimum") + " " + f.min : ""}</div>`;
+    if (f.type === "select") return `<select ${common}><option value="">${KIII.t("Select…")}</option>${options(f, d).map(o => `<option value="${esc(o)}" ${value === o ? "selected" : ""}>${esc(KIII.t(o))}</option>`).join("")}</select>`;
+    if (f.type === "checkbox") return `<label class="checkbox-line"><input ${common} type="checkbox" ${value ? "checked" : ""}> ${esc(KIII.t(fLabel(f, d)))}${required(f, d) ? ' <span class="req">*</span>' : ""}</label>`;
     if (f.type === "checks") {
       const chosen = Array.isArray(value) ? value : [];
-      const list = `<div id="${id}" class="merged-choices${f.dropdown ? " merged-dropdown-list" : ""}">${options(f, d).map((o, i) => `<label class="checkbox-line"><input data-key="${f.key}" type="checkbox" value="${esc(o)}" ${chosen.includes(o) ? "checked" : ""}><span>${f.icons?.[o] ? `<span class="choice-icon" aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(o)}${f.descriptions ? `<small class="hint">${esc(f.descriptions[i])}</small>` : ""}</span></label>`).join("")}</div>`;
+      const list = `<div id="${id}" class="merged-choices${f.dropdown ? " merged-dropdown-list" : ""}">${options(f, d).map((o, i) => `<label class="checkbox-line"><input data-key="${f.key}" type="checkbox" value="${esc(o)}" ${chosen.includes(o) ? "checked" : ""}><span>${f.icons?.[o] ? `<span class="choice-icon" aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(KIII.t(o))}${f.descriptions ? `<small class="hint">${esc(KIII.t(f.descriptions[i]))}</small>` : ""}</span></label>`).join("")}</div>`;
       const cap = f.maxSelect ? `<div class="hint choice-count">Choose up to ${f.maxSelect}. Selected: ${chosen.length} of ${f.maxSelect}.</div>` : "";
       if (!f.dropdown) return list + cap;
       return `<details class="merged-dropdown"><summary class="merged-dropdown-summary">${chipSummary(f, chosen)}</summary>${list}</details>${cap}`;
@@ -677,7 +678,7 @@
       const items = Array.isArray(value) ? value : (value ? [String(value)] : []);
       return `<div class="multitext">${(items.length ? items : [""]).map(v =>
         `<div class="multitext-row"><input type="text" data-key="${f.key}" value="${esc(v)}" ${f.max ? `maxlength="${f.max}"` : ""} placeholder="Specify" ${f.urlEach ? 'inputmode="url"' : ""}><button type="button" class="req-del mt-del" aria-label="Remove">\u00d7</button></div>`).join("")}
-        <button type="button" class="req-add mt-add"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(f.addLabel || "Add another")}</button></div>`;
+        <button type="button" class="req-add mt-add"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(KIII.t(f.addLabel || "Add another"))}</button></div>`;
     }
     if (f.type === "file") {
       const files = asFiles(d.files?.[f.key]);
@@ -709,9 +710,9 @@
       wrap._schema = f; wrap._data = d;
       const path = prefix + "." + f.key;
       if (f.type === "repeat") {
-        wrap.innerHTML = `<h3>${esc(fLabel(f, d))}${required(f, d) ? ' <span class="req">*</span>' : ""}</h3>${f.hint ? `<p class="hint">${esc(f.hint)}</p>` : ""}
+        wrap.innerHTML = `<h3>${esc(KIII.t(fLabel(f, d)))}${required(f, d) ? ' <span class="req">*</span>' : ""}</h3>${f.hint ? `<p class="hint">${esc(KIII.t(f.hint))}</p>` : ""}
           ${f.table ? `<div class="merged-table"><table class="merged-table-grid"><thead><tr>${f.fields.map(column => `<th scope="col">${esc(column.label)}</th>`).join("")}<th scope="col">Remove</th></tr></thead><tbody class="repeat-rows"></tbody></table></div>` : '<div class="repeat-rows"></div>'}
-          <button type="button" class="req-add add-row"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(f.addLabel || "Add another row")}</button>
+          <button type="button" class="req-add add-row"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(KIII.t(f.addLabel || "Add another row"))}</button>
           ${f.key === "requirements" ? '<div class="detail-row"><b>Requested totals</b><output class="budget-totals"></output></div>' : ""}`;
         const rows = $(".repeat-rows", wrap);
         if (!d[f.key]) d[f.key] = [];
@@ -744,8 +745,8 @@
         rows.addEventListener("input", syncRows);
         rows.addEventListener("change", syncRows);
       } else {
-        wrap.innerHTML = `${f.type !== "checkbox" ? `<label for="f-${esc(path.replaceAll(".", "-"))}">${esc(fLabel(f, d))}${f.required ? ` <span class="req" ${required(f, d) ? "" : "hidden"}>*</span>` : ""}</label>` : ""}
-          ${f.hint ? `<p class="hint">${esc(f.hint)}</p>` : ""}${controls(f, d, path)}`;
+        wrap.innerHTML = `${f.type !== "checkbox" ? `<label for="f-${esc(path.replaceAll(".", "-"))}">${esc(KIII.t(fLabel(f, d)))}${f.required ? ` <span class="req" ${required(f, d) ? "" : "hidden"}>*</span>` : ""}</label>` : ""}
+          ${f.hint ? `<p class="hint">${esc(KIII.t(f.hint))}</p>` : ""}${controls(f, d, path)}`;
         if (f.type === "multitext") {
           const list = $(".multitext", wrap);
           list.addEventListener("click", e => {
@@ -774,7 +775,7 @@
         }
         if (f.type === "file") {
           $(".clear-upload", wrap)?.addEventListener("click", () => {
-            (d.files ||= {})[f.key] = []; $("input", wrap).value = ""; $(".saved-files", wrap).textContent = "Saved files removed.";
+            (d.files ||= {})[f.key] = []; $("input", wrap).value = ""; $(".saved-files", wrap).textContent = KIII.t("Saved files removed.");
             app.declarations = { truth: false };
           });
           $("input", wrap).addEventListener("change", e => { $(".saved-files", wrap).textContent = Array.from(e.target.files).map(file => file.name).join(", "); });
@@ -855,7 +856,7 @@
       if (f.type === "select" && typeof f.options === "function") {
         const sel = $("select", wrap), list = options(f, d);
         if (JSON.stringify(Array.from(sel.options).slice(1).map(o => o.value)) !== JSON.stringify(list)) {
-          const previous = d[f.key]; sel.innerHTML = '<option value="">Select…</option>' + list.map(o => `<option>${esc(o)}</option>`).join("");
+          const previous = d[f.key]; sel.innerHTML = `<option value="">${KIII.t("Select…")}</option>` + list.map(o => `<option value="${esc(o)}">${esc(KIII.t(o))}</option>`).join("");
           sel.value = list.includes(previous) ? previous : "";
           d[f.key] = sel.value;
         }
@@ -864,12 +865,12 @@
       if (star) star.hidden = !required(f, d);
       if (f.type === "file" || f.type === "repeat") continue;
       const meter = $(".char-meter", wrap);
-      if (meter) meter.textContent = `${String(d[f.key] || "").length} / ${f.max} characters${f.min ? " · minimum " + f.min : ""}`;
+      if (meter) meter.textContent = `${String(d[f.key] || "").length} / ${f.max} ${KIII.t("characters")}${f.min ? " · " + KIII.t("minimum") + " " + f.min : ""}`;
       if (f.type === "checks" && f.maxSelect && shown && !locked()) {
         const chosen = d[f.key] || [], full = chosen.length >= f.maxSelect;
         $$("input[type=checkbox]", wrap).forEach(box => { box.disabled = full && !box.checked; });
         const count = $(".choice-count", wrap);
-        if (count) count.textContent = `Choose up to ${f.maxSelect}. Selected: ${chosen.length} of ${f.maxSelect}.`;
+        if (count) count.textContent = `${KIII.t("Choose up to")} ${f.maxSelect}. ${KIII.t("Selected")}: ${chosen.length} ${KIII.t("of")} ${f.maxSelect}.`;
         const summary = $(".merged-dropdown-summary", wrap);
         if (summary) summary.innerHTML = chipSummary(f, chosen);
       }
@@ -976,23 +977,23 @@
             <div class="report-doc-id">Application Summary Report ${app.applicantCode ? `· <b>${esc(app.applicantCode)}</b>` : ""}</div>
           </div>
           <dl class="report-meta">
-            <div><dt>Applicant</dt><dd>${esc(fullName)}</dd></div>
-            <div><dt>Sector</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join ? app.data.innovation.sectorOther.join(", ") : app.data.innovation?.sectorOther || "Other" : app.data.innovation?.sector || "—")}</dd></div>
-            <div><dt>Sector</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join(", ") : app.data.innovation?.sector || "—")}</dd></div>
-            <div><dt>Application ID</dt><dd>${esc(app.applicantCode || "Pending")}</dd></div>
-            <div><dt>Started</dt><dd>${esc(KII.fmtDate(app.startedAt))}</dd></div>
-            <div><dt>${app.resubmittedAt ? "Resubmitted" : "Submitted"}</dt><dd>${submittedAt ? esc(KII.fmtDate(submittedAt)) : "Not submitted yet"}</dd></div>
+            <div><dt>${KIII.t("Applicant")}</dt><dd>${esc(fullName)}</dd></div>
+            <div><dt>${KIII.t("Sector")}</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join ? app.data.innovation.sectorOther.join(", ") : app.data.innovation?.sectorOther || "Other" : app.data.innovation?.sector || "—")}</dd></div>
+            <div><dt>${KIII.t("Sector")}</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join(", ") : app.data.innovation?.sector || "—")}</dd></div>
+            <div><dt>${KIII.t("Application ID")}</dt><dd>${esc(app.applicantCode || "Pending")}</dd></div>
+            <div><dt>${KIII.t("Started")}</dt><dd>${esc(KII.fmtDate(app.startedAt))}</dd></div>
+            <div><dt>${KIII.t(app.resubmittedAt ? "Resubmitted" : "Submitted")}</dt><dd>${submittedAt ? esc(KII.fmtDate(submittedAt)) : KIII.t("Not submitted yet")}</dd></div>
           </dl>
         </header>
         <div class="report-foot-mark" aria-hidden="true">Kurdistan Innovation Institute · Innovation Program · ${esc(app.applicantCode || title)} · ${esc(fullName)}</div>
-        ${!locked() ? `<nav class="report-toc" aria-label="Sections">${results.map(r => `<a href="#review-${r.s.id}" class="${r.errors.length ? "warn" : "ok"}"><span>${r.i + 1}</span>${esc(r.s.title)}</a>`).join("")}</nav>` : ""}
+        ${!locked() ? `<nav class="report-toc" aria-label="Sections">${results.map(r => `<a href="#review-${r.s.id}" class="${r.errors.length ? "warn" : "ok"}"><span>${r.i + 1}</span>${esc(KIII.t(r.s.title))}</a>`).join("")}</nav>` : ""}
         ${results.map(r => `
           <section class="report-section" id="review-${r.s.id}">
             <div class="report-section-head">
-              <h3><span class="report-part">Part ${r.i + 1}</span><span class="report-part-title">${esc(r.s.title)}</span></h3>
+              <h3><span class="report-part">${KIII.t("Part")} ${r.i + 1}</span><span class="report-part-title">${esc(KIII.t(r.s.title))}</span></h3>
               <div class="report-section-tools">
-                <span class="report-chip ${r.errors.length ? "warn" : "ok"}">${locked() ? "Read-only" : r.errors.length ? `${r.errors.length} missing` : "Complete"}</span>
-                ${!locked() ? `<button type="button" class="btn btn-secondary btn-sm" data-edit="${r.s.id}">Edit</button>` : ""}
+                <span class="report-chip ${r.errors.length ? "warn" : "ok"}">${locked() ? KIII.t("Read-only") : r.errors.length ? `${r.errors.length} ${KIII.t("missing")}` : KIII.t("Complete")}</span>
+                ${!locked() ? `<button type="button" class="btn btn-secondary btn-sm" data-edit="${r.s.id}">${KIII.t("Edit")}</button>` : ""}
               </div>
             </div>
             ${r.errors.length ? `<ul class="report-issues">${r.errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
@@ -1032,12 +1033,12 @@
   function render(id) {
     current = id; app.currentSection = id;
     const step = schema.find(s => s.id === id), index = schema.indexOf(step);
-    $("#stepLabel").textContent = `Step ${index + 1} of ${schema.length}`;
-    $("#sectionTitle").textContent = step.title; $("#sectionSub").textContent = step.sub;
+    $("#stepLabel").textContent = `${KIII.t("Step")} ${index + 1} ${KIII.t("of")} ${schema.length}`;
+    $("#sectionTitle").textContent = KIII.t(step.title); $("#sectionSub").textContent = KIII.t(step.sub);
     $("#sideApplicant").textContent = fullName + (app.applicantCode ? " \u00b7 " + app.applicantCode : "");
-    $("#sideNav").innerHTML = `<li><a href="dashboard.html">My ideas</a></li>` + schema.map(s => `<li><a href="?application=${encodeURIComponent(applicationId)}&s=${s.id}" data-step="${s.id}" class="${s.id === current ? "active" : ""} ${app.completedSections.includes(s.id) ? "done" : ""}"><span class="dot"></span>${esc(s.title)}</a></li>`).join("");
+    $("#sideNav").innerHTML = `<li><a href="dashboard.html">${KIII.t("My ideas")}</a></li>` + schema.map(s => `<li><a href="?application=${encodeURIComponent(applicationId)}&s=${s.id}" data-step="${s.id}" class="${s.id === current ? "active" : ""} ${app.completedSections.includes(s.id) ? "done" : ""}"><span class="dot"></span>${esc(KIII.t(s.title))}</a></li>`).join("");
     const doneCount = app.completedSections.length;
-    $("#sideProgress").innerHTML = `<div class="side-progress-track"><div class="side-progress-fill" style="width:${Math.round(doneCount / schema.length * 100)}%"></div></div>${doneCount} / ${schema.length} steps complete`;
+    $("#sideProgress").innerHTML = `<div class="side-progress-track"><div class="side-progress-fill" style="width:${Math.round(doneCount / schema.length * 100)}%"></div></div>${doneCount} / ${schema.length} ${KIII.t("steps complete")}`;
     body.innerHTML = ""; showError("");
     if (app.revisionNote) body.insertAdjacentHTML("beforeend", `<div class="alert alert-info">KII requested changes: ${esc(app.revisionNote)}</div>`);
     if (current === "review") renderReview();
@@ -1050,7 +1051,7 @@
       $("#continueBtn").disabled = false;
     }
     if (KII.deadlinePassed() && !locked()) showError("The application deadline has passed. You can save a draft, but submissions are closed.");
-    $("#continueBtn").textContent = current === "review" ? app.submitted ? "Submitted" : app.revisionNote ? "Resubmit application" : "Submit application" : "Continue";
+    $("#continueBtn").textContent = KIII.t(current === "review" ? app.submitted ? "Submitted" : app.revisionNote ? "Resubmit application" : "Submit application" : "Continue");
     $("#saveBtn").hidden = locked(); $("#backBtn").hidden = index === 0;
     history.replaceState(null, "", `?application=${encodeURIComponent(applicationId)}&s=${id}`);
     window.scrollTo(0, 0);
@@ -1136,6 +1137,8 @@
   }));
   app.completedSections ||= [];
   if (!locked()) await persist();
+  KIII.mountSwitcher($("#sideLang"));
+  KIII.translatePage();
   render(current);
   showForm();
   // Exposes the form definition for focused local regression tests without a server.

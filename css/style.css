@@ -614,3 +614,25 @@ html.kii-fade.kii-out { opacity: 0; transition-duration: .12s; }
 .chat-toast button:hover { background:#3bc28d; }
 .chat-toast.hidden { display:none; }
 @media(max-width:540px){ .chat-toast { left:12px; right:12px; } }
+
+/* ---------- language switcher ---------- */
+.lang-switch { display:inline-flex; align-items:center; gap:2px; background:rgba(0,0,0,.18);
+  border:1px solid rgba(255,255,255,.22); border-radius:9px; padding:3px; }
+.lang-btn { background:transparent; color:rgba(255,255,255,.75); border:0; border-radius:6px;
+  padding:4px 10px; font:600 .74rem/1 inherit; font-family:inherit; cursor:pointer; letter-spacing:.4px; }
+.lang-btn:hover { color:#fff; }
+.lang-btn.active { background:#fff; color:#0a2c1e; }
+.page .lang-switch, .page-narrow .lang-switch, .card .lang-switch { background:#eef2f4; border-color:#d7dee2; }
+.page .lang-btn, .page-narrow .lang-btn, .card .lang-btn { color:#52606d; }
+.page .lang-btn:hover, .page-narrow .lang-btn:hover, .card .lang-btn:hover { color:#0a2c1e; }
+.page .lang-btn.active, .page-narrow .lang-btn.active, .card .lang-btn.active { background:#0a2c1e; color:#fff; }
+.side-lang { margin-top:8px; }
+.side-lang .lang-switch { background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.18); }
+.side-lang .lang-btn.active { background:#2ea87a; color:#fff; }
+
+/* ---------- RTL ---------- */
+body.rtl { direction:rtl; }
+body.rtl .chat-msg.mine { margin-left:0; margin-right:auto; }
+body.rtl .ms-form textarea, body.rtl .task-resp-form textarea { text-align:right; }
+body.rtl input, body.rtl textarea, body.rtl select { font-family:inherit; }
+body.rtl .detail-row .k { text-align:right; }

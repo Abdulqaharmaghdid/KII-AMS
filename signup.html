@@ -5,75 +5,76 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Create Account — KII Innovation Program</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
-<link rel="stylesheet" href="css/style.css?v=srv-39">
+<link rel="stylesheet" href="css/style.css?v=srv-51">
 </head>
 <body>
 <header class="topbar">
   <div class="brand"><img src="asset/kii_logocl.png" alt="Kurdistan Innovation Institute" class="brand-logo"><div class="brand-txt">KII <span>Innovation Program</span></div></div>
   <nav>
-    <a href="index.html">Home</a>
-    <a href="login.html">Sign In</a>
+    <span id="langSwitch"></span>
+    <a href="index.html" data-i18n="Home">Home</a>
+    <a href="login.html" data-i18n="Sign In">Sign In</a>
   </nav>
 </header>
 
 <div class="page-narrow">
   <div class="card">
-    <h1>Create Account</h1>
-    <p class="sub">Register as an applicant for the KII Innovation Program.</p>
+    <h1 data-i18n="Create Account">Create Account</h1>
+    <p class="sub" data-i18n="Register as an applicant for the KII Innovation Program.">Register as an applicant for the KII Innovation Program.</p>
 
     <div id="alert" class="alert alert-error hidden"></div>
 
     <form id="signupForm" novalidate>
-      <h3>Full Name <span class="muted">(as shown on your passport)</span></h3>
+      <h3><span data-i18n="Full Name">Full Name</span> <span class="muted" data-i18n="(as shown on your passport)">(as shown on your passport)</span></h3>
       <div class="grid-3">
         <div class="field">
-          <label>First Name <span class="req">*</span></label>
+          <label><span data-i18n="First Name">First Name</span> <span class="req">*</span></label>
           <input type="text" id="firstName" required>
         </div>
         <div class="field">
-          <label>Second Name <span class="req">*</span></label>
+          <label><span data-i18n="Second Name">Second Name</span> <span class="req">*</span></label>
           <input type="text" id="secondName" required>
         </div>
         <div class="field">
-          <label>Third Name <span class="req">*</span></label>
+          <label><span data-i18n="Third Name">Third Name</span> <span class="req">*</span></label>
           <input type="text" id="thirdName" required>
         </div>
       </div>
 
       <div class="field">
-        <label>Passport Number <span class="req">*</span></label>
+        <label><span data-i18n="Passport Number">Passport Number</span> <span class="req">*</span></label>
         <input type="text" id="passport" maxlength="20" required>
       </div>
       <div class="field">
-        <label>Date of Birth <span class="req">*</span></label>
+        <label><span data-i18n="Date of Birth">Date of Birth</span> <span class="req">*</span></label>
         <input type="text" id="dob" class="kii-date" placeholder="dd-mm-yyyy" autocomplete="off" required>
-        <small class="hint">Pick from the calendar or type the date as dd-mm-yyyy.</small>
+        <small class="hint" data-i18n="Pick from the calendar or type the date as dd-mm-yyyy.">Pick from the calendar or type the date as dd-mm-yyyy.</small>
       </div>
 
-      <h3>Contact</h3>
+      <h3 data-i18n="Contact">Contact</h3>
       <div class="grid-3">
         <div class="field">
-          <label>Country <span class="req">*</span></label>
+          <label><span data-i18n="Country">Country</span> <span class="req">*</span></label>
           <select id="country"></select>
         </div>
         <div class="field">
-          <label>Province / City <span class="req">*</span></label>
+          <label><span data-i18n="Province / City">Province / City</span> <span class="req">*</span></label>
           <select id="province"></select>
         </div>
         <div class="field" id="townField" hidden>
-          <label>Town / district</label>
+          <label data-i18n="Town / district">Town / district</label>
           <select id="town"></select>
         </div>
       </div>
       <div class="field">
-        <label>Phone Number <span class="req">*</span></label>
+        <label><span data-i18n="Phone Number">Phone Number</span> <span class="req">*</span></label>
         <div class="phone-row">
           <select id="phoneCode" class="code"></select>
           <input type="tel" id="phone" placeholder="e.g. 555 123 456" required>
         </div>
       </div>
       <div class="field">
-        <label>Email Address <span class="req">*</span></label>
+        <label><span data-i18n="Email Address">Email Address</span> <span class="req">*</span></label>
         <div class="email-row">
           <input type="text" id="emailLocal" placeholder="username" required>
           <span class="at">@</span>
@@ -83,49 +84,49 @@
             <option value="hotmail.com">hotmail.com</option>
             <option value="yahoo.com">yahoo.com</option>
             <option value="icloud.com">icloud.com</option>
-            <option value="__custom">Other domain (type full address)</option>
+            <option value="__custom" data-i18n="Other domain (type full address)">Other domain (type full address)</option>
           </select>
         </div>
         <input type="email" id="emailFull" placeholder="name@example.com" class="hidden" style="margin-top:8px">
-        <div class="hint">This email will be your sign-in ID and will only be asked once.</div>
+        <div class="hint" data-i18n="This email will be your sign-in ID and will only be asked once.">This email will be your sign-in ID and will only be asked once.</div>
       </div>
 
       <div class="field">
-        <label>Organization</label>
-        <input type="text" id="organization" placeholder="University, company or institution">
+        <label data-i18n="Organization">Organization</label>
+        <input type="text" id="organization" placeholder="University, company or institution" data-i18n-ph="University, company or institution">
       </div>
 
       <div class="field">
-        <label>Website / LinkedIn</label>
+        <label data-i18n="Website / LinkedIn">Website / LinkedIn</label>
         <input type="url" id="website" placeholder="https://…">
       </div>
 
-      <h3>Security</h3>
+      <h3 data-i18n="Security">Security</h3>
       <div class="grid-2">
         <div class="field">
-          <label>Password <span class="req">*</span></label>
+          <label><span data-i18n="Password">Password</span> <span class="req">*</span></label>
           <input type="password" id="password" minlength="8" required>
-          <div class="hint">At least 8 characters, with letters and numbers.</div>
+          <div class="hint" data-i18n="At least 8 characters, with letters and numbers.">At least 8 characters, with letters and numbers.</div>
         </div>
         <div class="field">
-          <label>Confirm Password <span class="req">*</span></label>
+          <label><span data-i18n="Confirm Password">Confirm Password</span> <span class="req">*</span></label>
           <input type="password" id="password2" required>
         </div>
       </div>
       <div class="field">
-        <label>Invite Code <span class="req">*</span></label>
+        <label><span data-i18n="Invite Code">Invite Code</span> <span class="req">*</span></label>
         <input id="invite" required autocomplete="off" placeholder="e.g. KII-2026">
-        <div class="hint">Registration is by invitation only. Ask the KII team for your code.</div>
+        <div class="hint" data-i18n="Registration is by invitation only. Ask the KII team for your code.">Registration is by invitation only. Ask the KII team for your code.</div>
       </div>
 
       <label class="checkbox-line mt-2">
         <input type="checkbox" id="privacyConsent">
-        <span>I agree that KII may store and process my personal data for the purpose of evaluating my
+        <span data-i18n="I agree that KII may store and process my personal data for the purpose of evaluating my application and running the Innovation Program. My data will be shared only with KII staff and appointed expert reviewers, and I can request its deletion at any time.">I agree that KII may store and process my personal data for the purpose of evaluating my
         application and running the Innovation Program. My data will be shared only with KII staff and
         appointed expert reviewers, and I can request its deletion at any time.</span>
       </label>
-      <button type="submit" class="btn btn-block mt-2">Create Account</button>
-      <p class="text-center muted mt-2">Already have an account? <a href="login.html">Sign in</a></p>
+      <button type="submit" class="btn btn-block mt-2" data-i18n="Create Account">Create Account</button>
+      <p class="text-center muted mt-2"><span data-i18n="Already have an account?">Already have an account?</span> <a href="login.html" data-i18n="Sign in">Sign in</a></p>
     </form>
   </div>
 </div>
@@ -133,6 +134,8 @@
 <script src="js/server-sync.js?v=srv-45"></script>
 <script src="js/common.js?v=srv-39"></script>
 <script src="js/application-locations.js?v=srv-43"></script>
+<script src="js/i18n.js?v=srv-51"></script>
 <script src="js/auth.js?v=srv-39"></script>
+<script>KIII.mountSwitcher(document.getElementById("langSwitch")); KIII.translatePage();</script>
 </body>
 </html>

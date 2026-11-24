@@ -90,3 +90,29 @@
   font:inherit; font-weight:700; cursor:pointer; }
 .chat-toast button:hover { background:#3bc28d; }
 @media(max-width:540px){ .chat-toast { left:12px; right:12px; } }
+
+/* ---------- applicant portal in staff palette ---------- */
+body.portal-dash { background:#eef2f4; }
+.topbar.staff-topbar {
+  background:linear-gradient(180deg, #0f3d2c 0%, #0a2c1e 100%);
+  padding:0 26px; height:58px; box-shadow:0 2px 14px rgba(8,30,22,.35);
+  border-bottom:1px solid rgba(255,255,255,.08);
+}
+.topbar.staff-topbar .brand { font-size:1.02rem; }
+.topbar.staff-topbar .brand .brand-logo { height:34px; }
+.topbar.staff-topbar nav { display:flex; align-items:center; gap:18px; }
+.topbar.staff-topbar nav a { margin-left:0; font-size:.88rem; color:#cfe8db; opacity:1; }
+.topbar.staff-topbar nav a:hover { color:#fff; text-decoration:none; }
+.topbar.staff-topbar nav .lang-switch { margin-left:4px; }
+.topbar-user { font-size:.86rem; color:#8fbfa9; font-weight:600; }
+body.portal-dash .page.applicant-journey { max-width:1060px; }
+body.portal-dash .card {
+  border:1px solid #dde5e8; border-radius:14px; background:#fff;
+  box-shadow:0 1px 3px rgba(16,42,34,.05), 0 8px 24px rgba(16,42,34,.05);
+}
+body.portal-dash .journey-heading small { color:#2e9e7b; font-weight:700; letter-spacing:.6px; text-transform:uppercase; font-size:.72rem; }
+body.portal-dash .journey-heading h1 { color:#0a2c1e; }
+body.portal-dash .btn { border-radius:9px; }
+body.portal-dash .detail-row .k { color:#5b6b63; }
+body.portal-dash .badge { border-radius:7px; }
+@media(max-width:640px){ .topbar.staff-topbar { padding:0 14px; } .topbar-user { display:none; } }

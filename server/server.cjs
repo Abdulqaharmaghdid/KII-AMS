@@ -146,7 +146,7 @@ function readable(ctx, key, value) {
   }
   const e = ctx.applicant;
   if (!e) return undefined;
-  if (ownsAppKey(key, e) || lc(key) === "kii_selected_" + e) return value;
+  if (ownsAppKey(key, e) || lc(key) === "kii_selected_" + e || lc(key) === "kii_lang_" + e) return value;
   if (key === "kii_users") return JSON.stringify((parse() || []).filter(u => lc(u.email) === e).map(strip));
   if (key === "kii_staff") return JSON.stringify((parse() || []).filter(s => s.active)
     .map(s => ({ id: s.id, name: s.name, role: s.role, title: s.title, active: s.active, perms: s.perms })));
@@ -179,8 +179,12 @@ function canSet(ctx, key) {
   if (key === "kii_ams_settings" || key === "kii_invite") return can(ctx.staff, "manage_staff");
   if (key === "kii_ams_groups") return staffCanWriteData(ctx.staff);
   if (key === "kii_form_custom") return can(ctx.staff, "manage_form");
-  if (ctx.staff) return key.startsWith("kii_");
-  return ownsAppKey(key, ctx.applicant) || lc(key) === "kii_selected_" + ctx.applicant;
+  if (ctx.staff) {
+    /* staff may only touch an applicant's stored form when sending it back for revision */
+    if (key.startsWith("kii_app_")) return can(ctx.staff, "edit_applicants") || can(ctx.staff, "make_decisions") || can(ctx.staff, "manage_staff");
+    return key.startsWith("kii_");
+  }
+  return ownsAppKey(key, ctx.applicant) || lc(key) === "kii_selected_" + ctx.applicant || lc(key) === "kii_lang_" + ctx.applicant;
 }
 /* staff roles that legitimately mutate applicant records (record edits, evaluations,
    decisions, tasks, meetings, finance, procurement, documents). View-only roles
@@ -188,10 +192,25 @@ function canSet(ctx, key) {
 const STAFF_DATA_PERMS = ["edit_applicants", "evaluate", "manage_tasks", "make_decisions",
   "manage_meetings", "manage_financials", "manage_procurement", "manage_documents", "manage_staff"];
 const staffCanWriteData = st => STAFF_DATA_PERMS.some(p => can(st, p));
-/* staff whose ONLY write permission is "evaluate" (external experts) may touch nothing
-   on the record except their evaluation and its activity entries */
-const EVAL_FIELDS = new Set(["evaluations", "activities", "lastActivity"]);
-const evalOnly = st => can(st, "evaluate") && !STAFF_DATA_PERMS.filter(p => p !== "evaluate").some(p => can(st, p));
+/* field-level write matrix for applicant records: a staff member may only change the
+   fields their permissions cover — every other field is restored from the stored
+   record, so a crafted upsert cannot escalate beyond their role */
+const REC_BASE_FIELDS = ["id", "activities", "lastActivity", "updatedAt", "messages", "notes", "tasks"];
+const REC_FIELD_PERMS = {
+  make_decisions: ["stage", "stageForced", "state", "status", "workflow", "outcome", "wfAOutcome",
+    "wfMilestones", "decisionNotified", "decisions", "gates", "tracks", "transferTo", "conditions",
+    "inScope", "revisionNote", "portalData"],
+  manage_tasks: ["checklist", "gates", "milestones", "wfMilestones", "decisionNotified",
+    "state", "status", "handover", "progress"],
+  manage_meetings: ["meetings", "state"],
+  evaluate: ["evaluations", "kpiSheets", "kpis"],
+  manage_financials: ["committed", "spent", "target", "supportApproved", "financials",
+    "milestones", "wfMilestones", "progress"],
+  manage_procurement: ["procurement"],
+  manage_documents: ["documents"],
+};
+const recAllowedFields = st => (can(st, "edit_applicants") || can(st, "manage_staff")) ? null
+  : new Set(REC_BASE_FIELDS.concat(...(st.perms || []).map(p => REC_FIELD_PERMS[p] || [])));
 
 /* item-level merge so two people editing different records never overwrite each other */
 function applyItems(ctx, op, rejected) {
@@ -204,8 +223,9 @@ function applyItems(ctx, op, rejected) {
     if (key === "kii_users" || key === "kii_staff") for (const f of SECRET) if (!(f in item) && cur && f in cur) next[f] = cur[f];
     if (st) {
       if (key === "kii_ams_applicants") {
-        if (!staffCanWriteData(st) || (!cur && evalOnly(st))) { rejected.push(key + ":" + idOf(item)); continue; }
-        if (cur && evalOnly(st)) { next = { ...cur }; for (const f of EVAL_FIELDS) if (f in item) next[f] = item[f]; }
+        const allow = recAllowedFields(st);
+        if (!staffCanWriteData(st) || (!cur && allow)) { rejected.push(key + ":" + idOf(item)); continue; }
+        if (cur && allow) { next = { ...cur }; for (const f of allow) if (f in item) next[f] = item[f]; }
       }
       if (key === "kii_users" && !can(st, "manage_staff")) { rejected.push(key + ":" + idOf(item)); continue; }
       if (key === "kii_ams_prs" && !can(st, "manage_procurement") && cur && cur.requester?.id !== st.id) { rejected.push(key + ":" + idOf(item)); continue; }
@@ -244,7 +264,8 @@ function applyItems(ctx, op, rejected) {
     const i = list.findIndex(x => idOf(x) === lc(id)); if (i < 0) continue;
     const cur = list[i];
     const ok = st ? !(key === "kii_staff" && !can(st, "manage_staff")) && !(key === "kii_ams_itasks" && cur.byId !== st.id && !can(st, "manage_tasks"))
-      && !(key === "kii_ams_applicants" && (!staffCanWriteData(st) || evalOnly(st))) && !(key === "kii_users" && !can(st, "manage_staff"))
+      && !(key === "kii_ams_applicants" && !can(st, "edit_applicants") && !can(st, "manage_staff"))
+      && !(key === "kii_users" && !can(st, "manage_staff"))
       && !(key === "kii_ams_prs" && !can(st, "manage_procurement") && cur.requester?.id !== st.id)
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);

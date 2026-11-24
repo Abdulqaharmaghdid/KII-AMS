@@ -1,3 +1,4 @@
+const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, apply: () => {}, mountSwitcher: () => {}, translatePage: () => {} };
 /* ===== Dashboard logic ===== */
 
 const user = KII.requireAuth();
@@ -12,6 +13,8 @@ if (user) {
   });
 
   if (window.KIIServer) KIIServer.chatIdentity = "applicant:" + user.email;
+  KIII.mountSwitcher(document.getElementById("langSwitch"));
+  KIII.translatePage();
   let app = KII.getApplication(user.email);
   if (!app) {
     app = KII.getApplications(user.email)[0] || null;
@@ -26,7 +29,7 @@ if (user) {
   document.getElementById("startBtn").addEventListener("click", async () => {
     const openDrafts = KII.getApplications(user.email).filter(a => !a.submitted && a.status !== "Withdrawn");
     if (openDrafts.length >= 3) {
-      alert("You can have up to 3 applications in progress. Submit, finish, or delete one before starting another idea.");
+      alert(KIII.t("You can have up to 3 applications in progress. Submit, finish, or delete one before starting another idea."));
       return;
     }
     app = {
@@ -68,7 +71,7 @@ if (user) {
   function render() {
     const ideas = KII.getApplications(user.email);
     document.getElementById("ideaSelect").innerHTML = ideas.map(idea =>
-      `<option value="${escHtml(idea.id || "legacy")}" ${(idea.id || "legacy") === (app?.id || "legacy") ? "selected" : ""}>${escHtml(idea.data?.innovation?.title || idea.data?.supporting?.title || "Untitled idea")} — ${idea.submitted ? "Submitted" : idea.status === "Withdrawn" ? "Withdrawn" : "Draft"}</option>`).join("");
+      `<option value="${escHtml(idea.id || "legacy")}" ${(idea.id || "legacy") === (app?.id || "legacy") ? "selected" : ""}>${escHtml(idea.data?.innovation?.title || idea.data?.supporting?.title || KIII.t("Untitled idea"))} — ${KIII.t(idea.submitted ? "Submitted" : idea.status === "Withdrawn" ? "Withdrawn" : "Draft")}</option>`).join("");
     document.getElementById("ideaSelect").disabled = !ideas.length;
     recId = KII.portalId(user.email, app);
     const has = !!app;
@@ -88,8 +91,7 @@ if (user) {
     const st = document.getElementById("dStatus");
     const withdrawn = app.status === "Withdrawn";
     const revision = !app.submitted && !!app.revisionNote;
-    st.textContent = withdrawn ? "Withdrawn" : revision ? "Revision requested" :
-      STATUS_LABEL[app.status] || app.status;
+    st.textContent = KIII.t(withdrawn ? "Withdrawn" : revision ? "Revision requested" : STATUS_LABEL[app.status] || app.status);
     st.className = "badge " + (withdrawn ? "badge-inactive" : revision ? "badge-delay" : STATUS_BADGE[app.status] || "badge-inactive");
 
     document.getElementById("dSeason").textContent = app.season || KII.reviewSeason();
@@ -103,28 +105,28 @@ if (user) {
     document.getElementById("progressFill").style.width = pct + "%";
     document.getElementById("dCompletion").textContent = pct + "%";
     document.getElementById("progressLabel").textContent =
-      withdrawn ? "You withdrew this application." :
-      app.submitted ? "Application submitted — under review."
-        : done + " of " + total + " sections completed.";
+      withdrawn ? KIII.t("You withdrew this application.") :
+      app.submitted ? KIII.t("Application submitted — under review.")
+        : done + " " + KIII.t("of") + " " + total + " " + KIII.t("sections completed.");
 
     /* notices: revision request, call deadline */
     const ps = KII.programSettings();
     const notes = [];
-    if (revision) notes.push(`<div class="alert alert-info"><strong>KII requested changes to your application:</strong><br>${escHtml(app.revisionNote)}<br>
-      Open your application, update the requested sections and resubmit.</div>`);
+    if (revision) notes.push(`<div class="alert alert-info"><strong>${KIII.t("KII requested changes to your application:")}</strong><br>${escHtml(app.revisionNote)}<br>
+      ${KIII.t("Open your application, update the requested sections and resubmit.")}</div>`);
     if (ps.deadline && !app.submitted && !withdrawn) notes.push(KII.deadlinePassed()
-      ? `<div class="alert alert-error">The deadline for ${escHtml(ps.callName || "this call")} (${KII.fmtDate(ps.deadline)}) has passed. Submissions are closed.</div>`
-      : `<div class="alert alert-info">Submission deadline for ${escHtml(ps.callName || "this call")}: <strong>${KII.fmtDate(ps.deadline)}</strong>.</div>`);
+      ? `<div class="alert alert-error">${KIII.t("The deadline for")} ${escHtml(ps.callName || KIII.t("this call"))} (${KII.fmtDate(ps.deadline)}) ${KIII.t("has passed. Submissions are closed.")}</div>`
+      : `<div class="alert alert-info">${KIII.t("Submission deadline for")} ${escHtml(ps.callName || KIII.t("this call"))}: <strong>${KII.fmtDate(ps.deadline)}</strong>.</div>`);
     document.getElementById("noticeBox").innerHTML = notes.join("");
 
     const cancelBtn = document.getElementById("cancelBtn");
-    cancelBtn.textContent = app.submitted ? "Withdraw Application" : "Delete Idea";
+    cancelBtn.textContent = KIII.t(app.submitted ? "Withdraw Application" : "Delete Idea");
     cancelBtn.classList.toggle("hidden", withdrawn);
     document.getElementById("pdfBtn").classList.toggle("hidden", !app.submitted);
     const url = "application.html?application=" + encodeURIComponent(app.id || "legacy");
     const view = app.submitted || withdrawn;
     const open = document.getElementById("openBtn");
-    open.textContent = view ? "View Application" : "Open Application";
+    open.textContent = KIII.t(view ? "View Application" : "Open Application");
     open.href = url + (view ? "&s=review" : "");
     document.getElementById("pdfBtn").href = url + "&s=review&print=1";
   }
@@ -132,7 +134,7 @@ if (user) {
   document.getElementById("cancelBtn").addEventListener("click", () => {
     if (app.submitted) {
       // submitted applications are kept for the record — mark as withdrawn instead of deleting
-      const reason = prompt("Withdraw your application? The KII team will be informed.\n\nReason (optional):", "");
+      const reason = prompt(KIII.t("Withdraw your application? The KII team will be informed.") + "\n\n" + KIII.t("Reason (optional):"), "");
       if (reason === null) return;
       app.status = "Withdrawn";
       app.submitted = false;
@@ -142,7 +144,7 @@ if (user) {
       render();
       return;
     }
-    if (!confirm("Delete this idea? All entered data and uploaded files will be permanently removed.")) return;
+    if (!confirm(KIII.t("Delete this idea? All entered data and uploaded files will be permanently removed."))) return;
     KII.deleteApplication(user.email, app.id || "legacy");
     try { amsSyncPortal(); } catch { }
     app = KII.getApplication(user.email);
@@ -178,60 +180,60 @@ if (user) {
     const lane = (w, label, stages, extra = "") => {
       const reached = w === "A" || wf === "B";
       const cur = wf === w ? stages.indexOf(rec.stage) : (w === "A" ? stages.length : -1);
-      return `<div class="wf-lane ${reached ? "" : "upcoming"}"><div class="journey-caption"><span>${w}</span><div><small>Workflow ${w}</small><h2>${label}</h2></div><b>${wf === w ? "Current workflow" : reached ? "Evaluation complete" : "After approval"}</b></div>
+      return `<div class="wf-lane ${reached ? "" : "upcoming"}"><div class="journey-caption"><span>${w}</span><div><small>Workflow ${w}</small><h2>${label}</h2></div><b>${KIII.t(wf === w ? "Current workflow" : reached ? "Evaluation complete" : "After approval")}</b></div>
         <div class="stepper" style="margin:4px 0 8px">${stages.map((s, i) => `
           <div class="step ${i < cur ? "done" : ""} ${i === cur ? "active" : ""}">
             <div class="sdot">${i < cur ? "✓" : i + 1}</div>
-            <div class="slab">${s}</div>
+            <div class="slab">${KIII.t(s)}</div>
           </div>${i < stages.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>${extra}</div>`;
     };
     /* evaluation milestone flow — the eight checkpoints of Workflow A */
     const wfMs = WF_A_MILESTONES.map(m => ({ label: m.label, done: !!(rec.wfMilestones || {})[m.id]?.done }));
     const firstOpenA = wfMs.findIndex(m => !m.done);
-    const msFlowA = `<div class="journey-caption" style="margin:2px 0 2px"><div><small>Evaluation milestones</small><h2 style="font-size:.95rem">Evaluation checkpoints</h2></div>
-        <b>${wfMs.filter(m => m.done).length} of ${wfMs.length} completed</b></div>
+    const msFlowA = `<div class="journey-caption" style="margin:2px 0 2px"><div><small>${KIII.t("Evaluation milestones")}</small><h2 style="font-size:.95rem">${KIII.t("Evaluation checkpoints")}</h2></div>
+        <b>${wfMs.filter(m => m.done).length} ${KIII.t("of")} ${wfMs.length} ${KIII.t("completed")}</b></div>
       <div class="stepper" style="margin:0 0 4px">${wfMs.map((m, i) => `
         <div class="step ${m.done ? "done" : i === firstOpenA ? "active" : ""}">
           <div class="sdot">${m.done ? "✓" : i + 1}</div>
           <div class="slab">${escHtml(m.label)}</div>
         </div>${i < wfMs.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>`;
     document.getElementById("stageStepper").innerHTML =
-      lane("A", "Application Evaluation", WF_A_STAGES, msFlowA) + lane("B", "Project Development & Support", WF_B_STAGES);
+      lane("A", KIII.t("Application Evaluation"), WF_A_STAGES, msFlowA) + lane("B", KIII.t("Project Development & Support"), WF_B_STAGES);
     const stg = document.getElementById("dStage");
-    stg.textContent = rec.stage;
-    document.getElementById("dStageDesc").textContent = (typeof STAGE_INFO !== "undefined" && STAGE_INFO[rec.stage]) || "";
-    document.getElementById("dState").textContent = rec.state || "Active";
+    stg.textContent = KIII.t(rec.stage);
+    document.getElementById("dStageDesc").textContent = KIII.t((typeof STAGE_INFO !== "undefined" && STAGE_INFO[rec.stage]) || "");
+    document.getElementById("dState").textContent = KIII.t(rec.state || "Active");
     const oc = document.getElementById("dOutcome");
     // the A-workflow decision stays hidden until staff record the notification milestone
     const showOutcome = rec.outcome && (rec.decisionNotified || wf === "B");
-    oc.textContent = showOutcome ? rec.outcome : "No decision announced";
+    oc.textContent = KIII.t(showOutcome ? rec.outcome : "No decision announced");
 
     // --- milestones & progress reports ---
     const ms = rec.milestones || [];
     const milestoneSummary = document.getElementById("journeyMilestones");
     milestoneSummary.classList.toggle("hidden", wf !== "B");
     const firstOpenB = ms.findIndex(m => m.status !== "Approved");
-    milestoneSummary.innerHTML = wf !== "B" ? "" : `<b>Project milestones</b>
+    milestoneSummary.innerHTML = wf !== "B" ? "" : `<b>${KIII.t("Project milestones")}</b>
       ${ms.length ? `<div class="stepper" style="margin:10px 0 6px">${ms.map((m, i) => `
         <div class="step ${m.status === "Approved" ? "done" : i === firstOpenB ? "active" : ""}">
           <div class="sdot">${m.status === "Approved" ? "✓" : i + 1}</div>
           <div class="slab">${escHtml(m.title)}</div>
-          <div class="sub2" style="font-size:.7rem">${escHtml(m.status)}</div>
+          <div class="sub2" style="font-size:.7rem">${escHtml(KIII.t(m.status))}</div>
         </div>${i < ms.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>
-        <a href="#msCard">View milestones and submit reports</a>`
-      : "<p>Your support team has not scheduled any milestones yet.</p>"}`;
+        <a href="#msCard">${KIII.t("View milestones and submit reports")}</a>`
+      : `<p>${KIII.t("Your support team has not scheduled any milestones yet.")}</p>`}`;
     document.getElementById("msCard").classList.toggle("hidden", !ms.length);
     document.getElementById("msList").innerHTML = ms.map(m => {
       const canReport = m.status === "Planned" || m.status === "Revision needed";
       return `<div class="ms-line">
         <div class="ms-head"><b>${escHtml(m.title)}</b>
-          <span class="tbadge ${m.status === "Approved" ? "done" : ""}">${escHtml(m.status)}</span></div>
-        <div class="sub2">Due ${KII.fmtDate(m.due)}${m.tranche ? " · Tranche $" + Number(m.tranche).toLocaleString() : ""}${m.deliverable ? " · Evidence: " + escHtml(m.deliverable) : ""}</div>
-        ${m.reviewNote ? `<div class="alert alert-info" style="margin:8px 0 0">KII feedback: ${escHtml(m.reviewNote)}</div>` : ""}
-        ${m.report ? `<div class="sub2" style="margin-top:6px"><i>Your report (${KII.fmtDate(m.report.date)}):</i> ${escHtml(m.report.text)}</div>` : ""}
+          <span class="tbadge ${m.status === "Approved" ? "done" : ""}">${escHtml(KIII.t(m.status))}</span></div>
+        <div class="sub2">${KIII.t("Due")} ${KII.fmtDate(m.due)}${m.tranche ? " · " + KIII.t("Tranche") + " $" + Number(m.tranche).toLocaleString() : ""}${m.deliverable ? " · " + KIII.t("Evidence") + ": " + escHtml(m.deliverable) : ""}</div>
+        ${m.reviewNote ? `<div class="alert alert-info" style="margin:8px 0 0">${KIII.t("KII feedback:")} ${escHtml(m.reviewNote)}</div>` : ""}
+        ${m.report ? `<div class="sub2" style="margin-top:6px"><i>${KIII.t("Your report")} (${KII.fmtDate(m.report.date)}):</i> ${escHtml(m.report.text)}</div>` : ""}
         ${canReport ? `<form class="ms-form" data-ms="${escHtml(m.id)}">
-          <textarea name="text" required placeholder="What did you achieve? Include results, evidence links and any problems."></textarea>
-          <button class="btn btn-sm">Submit progress report</button></form>` : ""}
+          <textarea name="text" required placeholder="${KIII.t("What did you achieve? Include results, evidence links and any problems.")}"></textarea>
+          <button class="btn btn-sm">${KIII.t("Submit progress report")}</button></form>` : ""}
       </div>`;
     }).join("");
 
@@ -239,37 +241,37 @@ if (user) {
     const myTasks = (rec.tasks || []).filter(t => t.assignedTo === "Applicant");
     const next = myTasks.filter(t => t.status !== "Completed").sort((a,b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
     const report = ms.find(m => m.status === "Planned" || m.status === "Revision needed");
-    document.getElementById("journeyAction").textContent = !app.submitted && app.revisionNote ? "Update your application and resubmit it for review." :
-      next ? next.task + (next.due ? " · Due " + KII.fmtDate(next.due) : "") :
-      report ? "Submit a progress report: " + report.title : "No action assigned. Check your messages for updates from KII.";
+    document.getElementById("journeyAction").textContent = !app.submitted && app.revisionNote ? KIII.t("Update your application and resubmit it for review.") :
+      next ? next.task + (next.due ? " · " + KIII.t("Due") + " " + KII.fmtDate(next.due) : "") :
+      report ? KIII.t("Submit a progress report:") + " " + report.title : KIII.t("No action assigned. Check your messages for updates from KII.");
     document.getElementById("taskList").innerHTML = myTasks.length
       ? myTasks.map(t => `<div class="task-item">
           <label class="task-line ${t.status === "Completed" ? "done" : ""}">
             <input type="checkbox" data-task="${t.id}" ${t.status === "Completed" ? "checked" : ""}>
             <span class="tt">${escHtml(t.task)}</span>
             ${t.desc ? `<span class="td">${escHtml(t.desc)}</span>` : ""}
-            <span class="tbadge ${t.status === "Completed" ? "done" : ""}">${t.status}</span>
-            <span class="tdue">Due ${KII.fmtDate(t.due)}</span>
+            <span class="tbadge ${t.status === "Completed" ? "done" : ""}">${KIII.t(t.status)}</span>
+            <span class="tdue">${KIII.t("Due")} ${KII.fmtDate(t.due)}</span>
           </label>
           ${t.response ? `<div class="task-resp">
-              <div class="sub2"><b>Your response</b> · ${KII.fmtDate(t.response.date)}</div>
+              <div class="sub2"><b>${KIII.t("Your response")}</b> · ${KII.fmtDate(t.response.date)}</div>
               ${t.response.text ? `<div class="tr-text">${escHtml(t.response.text)}</div>` : ""}
               ${(t.response.files || []).map(f => f.fileId
                 ? `<a href="#" class="view-upload tr-file" data-fid="${escHtml(f.fileId)}" data-name="${escHtml(f.name)}">${escHtml(f.name)}</a>`
                 : `<span class="tr-file">${escHtml(f.name)}</span>`).join(" ")}
             </div>` : ""}
           <details class="task-resp-details" ${t.response ? "" : "open"}>
-            <summary>${t.response ? "Send an updated response" : "Respond — text, report, image, video or file"}</summary>
+            <summary>${KIII.t(t.response ? "Send an updated response" : "Respond — text, report, image, video or file")}</summary>
             <form class="task-resp-form" data-task="${t.id}">
-              <textarea name="text" rows="2" placeholder="Write your response or report… (optional if you attach a file)"></textarea>
+              <textarea name="text" rows="2" placeholder="${KIII.t("Write your response or report… (optional if you attach a file)")}"></textarea>
               <div class="trf-row">
                 <input type="file" name="file" multiple accept="image/*,video/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip">
-                <button class="btn btn-sm">Submit response</button>
+                <button class="btn btn-sm">${KIII.t("Submit response")}</button>
               </div>
             </form>
           </details>
         </div>`).join("")
-      : '<p class="sub" style="margin:0">No tasks assigned to you yet.</p>';
+      : `<p class="sub" style="margin:0">${KIII.t("No tasks assigned to you yet.")}</p>`;
 
     // --- notifications / sent emails ---
     const msgs = amsGetMessages().filter(m => m.appId === rec.id).slice(0, 6);
@@ -277,9 +279,9 @@ if (user) {
       ? msgs.map(m => `<div class="notif-line">
           <span class="nico">✉</span>
           <div><b>${escHtml(m.subject)}</b>
-            <div class="sub2">${escHtml(m.tpl || "")} · sent ${KII.fmtDate(m.date)} by KII</div>
+            <div class="sub2">${escHtml(m.tpl || "")} · ${KIII.t("sent")} ${KII.fmtDate(m.date)} ${KIII.t("by KII")}</div>
           </div></div>`).join("")
-      : '<p class="sub" style="margin:0">No notifications yet.</p>';
+      : `<p class="sub" style="margin:0">${KIII.t("No notifications yet.")}</p>`;
 
     paintChat(rec);
   }
@@ -292,9 +294,9 @@ if (user) {
       ? chat.map(m => `<div class="chat-msg ${m.from === "applicant" ? "mine" : "theirs"}">
           ${m.text ? `<div class="cm">${escHtml(m.text)}</div>` : ""}
           ${(m.files || []).map(f => f.fileId ? `<a href="#" class="chat-file" data-fid="${escHtml(f.fileId)}">📄 ${escHtml(f.name)}</a>` : "").join("")}
-          <div class="cm-meta">${escHtml(m.from === "applicant" ? m.name : "KII")} · ${new Date(m.date).toLocaleString()}</div>
+          <div class="cm-meta">${escHtml(m.from === "applicant" ? m.name : "KII")} · ${new Date(m.date).toLocaleString(KIII.lang() === "en" ? "en-GB" : KIII.lang())}</div>
         </div>`).join("")
-      : '<p class="sub" style="margin:0">No messages yet — say hello to the KII team.</p>';
+      : `<p class="sub" style="margin:0">${KIII.t("No messages yet — say hello to the KII team.")}</p>`;
     box.scrollTop = box.scrollHeight;
     box.onclick = async (e) => {
       const a = e.target.closest(".chat-file");
@@ -334,13 +336,13 @@ if (user) {
     e.preventDefault();
     const text = form.text.value.trim();
     const files = Array.from(form.file.files || []);
-    if (!text && !files.length) { alert("Write a response or attach a file first."); return; }
+    if (!text && !files.length) { alert(KIII.t("Write a response or attach a file first.")); return; }
     const list = amsGetApplicants();
     const rec = list.find(x => x.id === recId);
     const t = rec && (rec.tasks || []).find(x => x.id === form.dataset.task);
     if (!t) return;
     const btn = form.querySelector("button[type=submit], button");
-    if (btn) { btn.disabled = true; btn.textContent = "Uploading…"; }
+    if (btn) { btn.disabled = true; btn.textContent = KIII.t("Uploading…"); }
     const metas = [];
     for (const f of files) {
       const meta = { name: f.name, size: f.size, type: f.type };
@@ -369,7 +371,7 @@ if (user) {
     if (!link) return;
     e.preventDefault();
     const file = await KII.getFile(link.dataset.fid);
-    if (!file) { alert("File not found in local storage."); return; }
+    if (!file) { alert(KIII.t("File not found in local storage.")); return; }
     const url = URL.createObjectURL(file);
     const win = window.open(url, "_blank");
     if (!win) { const a = document.createElement("a"); a.href = url; a.download = link.dataset.name || "file"; a.click(); }
@@ -409,13 +411,13 @@ if (user) {
     const text = e.target.text.value.trim();
     const files = [];
     const picked = [...(e.target.files?.files || [])];
-    if (picked.length) { btn.disabled = true; btn.textContent = "Uploading…"; }
+    if (picked.length) { btn.disabled = true; btn.textContent = KIII.t("Uploading…"); }
     for (const fl of picked) {
       const fid = amsUid("f");
       if (await KII.saveFile(fid, fl)) files.push({ fileId: fid, name: fl.name, size: fl.size, type: fl.type });
       else alert(`Could not upload "${fl.name}" — it may be too large, please try again.`);
     }
-    btn.disabled = false; btn.textContent = "Send";
+    btn.disabled = false; btn.textContent = KIII.t("Send");
     if (!rec || (!text && !files.length)) return;
     const fullName = user.firstName + " " + user.secondName + " " + user.thirdName;
     amsPostChat(rec.id, { from: "applicant", name: fullName, text, files });
@@ -442,9 +444,9 @@ if (user) {
     if (!total) { toast.classList.add("hidden"); return; }
     const firstId = Object.keys(unread)[0];
     const firstIdea = ideas.find(i => KII.portalId(user.email, i) === firstId);
-    const title = firstIdea?.data?.innovation?.title || firstIdea?.data?.supporting?.title || "your application";
-    toast.innerHTML = `<b>💬 ${total} new message${total > 1 ? "s" : ""} from the KII team</b>
-      <span>on “${escHtml(title)}”</span><button type="button">Open chat</button>`;
+    const title = firstIdea?.data?.innovation?.title || firstIdea?.data?.supporting?.title || KIII.t("your application");
+    toast.innerHTML = `<b>💬 ${total} ${KIII.t(total > 1 ? "new messages" : "new message")} ${KIII.t("from the KII team")}</b>
+      <span>${KIII.t("on")} “${escHtml(title)}”</span><button type="button">${KIII.t("Open chat")}</button>`;
     toast.classList.remove("hidden");
     toast.querySelector("button").onclick = () => {
       if (firstIdea && (firstIdea.id || "legacy") !== (app?.id || "legacy")) {
