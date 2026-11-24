@@ -603,3 +603,14 @@ html.kii-fade.kii-out { opacity: 0; transition-duration: .12s; }
 .pw-eye:hover, .pw-eye.on { color: #166e4a; }
 .chat-file { display: inline-block; margin-top: 4px; font-size: 12.5px; color: #166e4a; background: #eef7f1; border-radius: 8px; padding: 4px 10px; text-decoration: none; }
 .chat-picked { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+
+/* floating staff-message alert (same look as the dashboard toast) */
+.chat-toast { position:fixed; right:20px; bottom:20px; z-index:9990; display:flex; align-items:center; gap:10px;
+  flex-wrap:wrap; max-width:min(430px,calc(100vw - 32px)); background:#0f3d2c; color:#e9f7f0;
+  border:1px solid #1f6b4c; border-radius:13px; padding:12px 15px; box-shadow:0 12px 32px rgba(8,30,22,.4); font-size:.88rem; }
+.chat-toast span { color:#a7d4c0; font-size:.8rem; }
+.chat-toast button { background:#2ea87a; color:#fff; border:0; border-radius:8px; padding:7px 13px;
+  font:inherit; font-weight:700; cursor:pointer; }
+.chat-toast button:hover { background:#3bc28d; }
+.chat-toast.hidden { display:none; }
+@media(max-width:540px){ .chat-toast { left:12px; right:12px; } }

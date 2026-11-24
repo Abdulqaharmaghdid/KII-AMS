@@ -7,9 +7,9 @@
    Opened without the server (e.g. a plain static host or the automated tests) it does nothing. */
 (function () {
   "use strict";
-  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id" };
-  const APPEND_KEYS = new Set(["kii_ams_audit"]), PROPS_KEYS = new Set(["kii_ams_chat"]);
-  const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending"]);
+  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id" };
+  const APPEND_KEYS = new Set(["kii_ams_audit"]), PROPS_KEYS = new Set(["kii_ams_chat", "kii_ams_stchat"]);
+  const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending", "kii_chat_reads"]);
   const synced = k => typeof k === "string" && k.startsWith("kii_") && !CLIENT_ONLY.has(k);
 
   async function post(path, body, keepalive = false) {
@@ -59,8 +59,12 @@
   S.enabled = true;
   S.session = state.session || {};
   const base = {};
-  for (const k of Object.keys(local)) origRemove.call(localStorage, k);
-  for (const [k, v] of Object.entries(state.data || {})) { origSet.call(localStorage, k, v); base[k] = v; }
+  const incoming = state.data || {};
+  for (const k of Object.keys(local)) if (!Object.hasOwn(incoming, k)) origRemove.call(localStorage, k);
+  for (const [k, v] of Object.entries(incoming)) {
+    if (local[k] !== v) origSet.call(localStorage, k, v);
+    base[k] = v;
+  }
   if (S.session.applicant) origSet.call(localStorage, "kii_session", S.session.applicant); else origRemove.call(localStorage, "kii_session");
   if (S.session.staff) {
     origSet.call(localStorage, "kii_admin_session", S.session.staff);
@@ -145,6 +149,72 @@
   };
   /* last chance to push pending changes while the tab is closing or navigating away */
   window.addEventListener("pagehide", () => { if (dirty.size) flush(); });
+
+  /* ---------- live chat: poll the signed-in user's threads + read cursors ---------- */
+  const READS_KEY = "kii_chat_reads"; // { "staff:<id>" | "applicant:<email>": { room: iso } }
+  const chatMe = () => S.chatIdentity || // prefer the least-privileged identity until the page pins one
+    (S.session.applicant ? "applicant:" + S.session.applicant : S.session.staff ? "staff:" + S.session.staff : null);
+  const readMap = () => { try { return JSON.parse(localStorage.getItem(READS_KEY)) || {}; } catch { return {}; } };
+  S.chatReads = () => readMap()[chatMe()] || {};
+  S.markChatRead = room => {
+    const me = chatMe(); if (!me) return;
+    const all = readMap(), r = all[me] ||= {}, t = new Date().toISOString();
+    if (String(t) <= String(r[room] || "")) return;
+    r[room] = t;
+    origSet.call(localStorage, READS_KEY, JSON.stringify(all));
+    queueMicrotask(() => window.dispatchEvent(new CustomEvent("kii:chat"))); // deferred: viewChat must not re-enter mid-render
+    post("/api/chat/read", { room, as: me });
+  };
+  function mergeRooms(localStr, remote) { // union of local + server messages by id, date-ordered
+    const l = parse(localStr) || {};
+    let changed = false;
+    for (const [room, msgs] of Object.entries(remote || {})) {
+      const byId = new Map((l[room] || []).map(m => [m.id, m]));
+      for (const m of Array.isArray(msgs) ? msgs : []) {
+        if (m && m.id && !byId.has(m.id)) { byId.set(m.id, m); changed = true; }
+      }
+      l[room] = [...byId.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    }
+    return { merged: l, changed };
+  }
+  let chatBusy = false;
+  async function pollChat() {
+    if (chatBusy || (!S.session.applicant && !S.session.staff)) return;
+    chatBusy = true;
+    try {
+      const r = await fetch("/api/chat?as=" + encodeURIComponent(chatMe() || ""), { headers: { "X-KII": "1" } });
+      const j = r.ok ? await r.json() : null;
+      if (j && j.ok) {
+        let changed = false;
+        for (const [k, remote] of Object.entries(j.data || {})) {
+          const remoteStr = JSON.stringify(remote);
+          if (!Array.isArray(remote) && (!remote || typeof remote !== "object")) continue;
+          if (Array.isArray(remote)) { // kii_ams_groups — a plain list, not a room map
+            if (localStorage.getItem(k) !== remoteStr) { origSet.call(localStorage, k, remoteStr); changed = true; }
+            base[k] = remoteStr;
+            continue;
+          }
+          const { merged } = mergeRooms(localStorage.getItem(k), remote);
+          const v = JSON.stringify(merged);
+          if (localStorage.getItem(k) !== v) { origSet.call(localStorage, k, v); changed = true; }
+          base[k] = remoteStr; // server truth; unsent local messages differ and get pushed below
+          if (v !== remoteStr) { dirty.add(k); schedule(); }
+        }
+        const me = chatMe(), all = readMap(), mine = all[me] ||= {}; let rc = false;
+        for (const [room, t] of Object.entries(j.reads || {})) if (String(t) > String(mine[room] || "")) { mine[room] = t; rc = true; }
+        if (rc) origSet.call(localStorage, READS_KEY, JSON.stringify(all));
+        if (changed || rc) window.dispatchEvent(new CustomEvent("kii:chat"));
+      }
+    } catch { } finally { chatBusy = false; }
+  }
+  /* other tabs in the same browser share localStorage — refresh alerts instantly there too */
+  window.addEventListener("storage", e => {
+    if (e.key === "kii_ams_chat" || e.key === "kii_ams_stchat") window.dispatchEvent(new CustomEvent("kii:chat"));
+  });
+  setInterval(pollChat, 4000);
+  setTimeout(pollChat, 300); // right after the page scripts have bound their listeners
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollChat(); });
+  window.addEventListener("focus", pollChat);
 
   /* move files saved in this browser (before the server existed) up to the server, once */
   if (localStorage.getItem("kii_files_pending") && window.indexedDB) {

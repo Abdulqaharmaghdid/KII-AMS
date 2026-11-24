@@ -11,10 +11,17 @@ if (user) {
     window.location.href = "index.html";
   });
 
+  if (window.KIIServer) KIIServer.chatIdentity = "applicant:" + user.email;
   let app = KII.getApplication(user.email);
   if (!app) {
     app = KII.getApplications(user.email)[0] || null;
     if (app) KII.selectApplication(user.email, app.id || "legacy");
+  }
+  /* ?chat=<appId> opens that idea's conversation (used by the application-page chat alert) */
+  const openChat = new URLSearchParams(location.search).get("chat");
+  if (openChat) {
+    const target = KII.getApplications(user.email).find(a => (a.id || "legacy") === openChat);
+    if (target) { app = target; KII.selectApplication(user.email, target.id || "legacy"); }
   }
   document.getElementById("startBtn").addEventListener("click", async () => {
     const openDrafts = KII.getApplications(user.email).filter(a => !a.submitted && a.status !== "Withdrawn");
@@ -67,7 +74,11 @@ if (user) {
     const has = !!app;
     document.getElementById("categoryCard").classList.toggle("hidden", has);
     document.getElementById("appCard").classList.toggle("hidden", !has);
-    if (!has) { document.getElementById("trackerWrap").classList.add("hidden"); return; }
+    if (!has) {
+      document.getElementById("trackerWrap").classList.add("hidden");
+      document.getElementById("journeyPanel").classList.add("hidden");
+      return;
+    }
 
     document.getElementById("dApplicant").textContent =
       user.firstName + " " + user.secondName + " " + user.thirdName;
@@ -110,18 +121,13 @@ if (user) {
     cancelBtn.textContent = app.submitted ? "Withdraw Application" : "Delete Idea";
     cancelBtn.classList.toggle("hidden", withdrawn);
     document.getElementById("pdfBtn").classList.toggle("hidden", !app.submitted);
-    document.getElementById("openBtn").textContent = app.submitted || withdrawn ? "View Application" : "Open Application";
+    const url = "application.html?application=" + encodeURIComponent(app.id || "legacy");
+    const view = app.submitted || withdrawn;
+    const open = document.getElementById("openBtn");
+    open.textContent = view ? "View Application" : "Open Application";
+    open.href = url + (view ? "&s=review" : "");
+    document.getElementById("pdfBtn").href = url + "&s=review&print=1";
   }
-
-  document.getElementById("openBtn").addEventListener("click", async () => {
-    await window.KIIServer?.flush?.();
-    window.open("application.html?application=" + encodeURIComponent(app.id || "legacy"), "_blank");
-  });
-
-  document.getElementById("pdfBtn").addEventListener("click", async () => {
-    await window.KIIServer?.flush?.();
-    window.open("application.html?application=" + encodeURIComponent(app.id || "legacy") + "&s=review&print=1", "_blank");
-  });
 
   document.getElementById("cancelBtn").addEventListener("click", () => {
     if (app.submitted) {
@@ -149,42 +155,71 @@ if (user) {
   let recId = KII.portalId(user.email, app);
 
   function getRec() {
-    try { amsSyncPortal(); } catch { }
-    return amsGetApplicants().find(x => x.id === recId) || null;
+    const rec = amsGetApplicant(recId);
+    const pd = rec?.portalData;
+    // Only rebuild the AMS mirror when the submission lifecycle has changed.
+    if (pd && pd.submitted === !!app.submitted && !!pd.withdrawn === (app.status === "Withdrawn") &&
+        (pd.revisionNote || "") === (app.revisionNote || "") &&
+        (pd.resubmittedAt || "") === (app.resubmittedAt || "") &&
+        (pd.submittedAt || "") === (app.submittedAt || "")) return rec;
+    if (!rec && !app.submitted && app.status !== "Withdrawn" && !app.revisionNote) return null;
+    try { return amsSyncPortal().find(x => x.id === recId) || null; } catch { return rec || null; }
   }
 
   function renderTracker() {
     const wrap = document.getElementById("trackerWrap");
     const rec = app && getRec();
     wrap.classList.toggle("hidden", !rec);
+    document.getElementById("journeyPanel").classList.toggle("hidden", !rec);
     if (!rec) return;
 
     // --- two-workflow stage stepper ---
     const wf = rec.workflow === "B" ? "B" : "A";
-    const lane = (w, label, stages) => {
+    const lane = (w, label, stages, extra = "") => {
       const reached = w === "A" || wf === "B";
       const cur = wf === w ? stages.indexOf(rec.stage) : (w === "A" ? stages.length : -1);
-      return `<div class="wf-lane ${reached ? "" : "dim"}"><div class="wf-tag">Workflow ${w} · ${label}</div>
+      return `<div class="wf-lane ${reached ? "" : "upcoming"}"><div class="journey-caption"><span>${w}</span><div><small>Workflow ${w}</small><h2>${label}</h2></div><b>${wf === w ? "Current workflow" : reached ? "Evaluation complete" : "After approval"}</b></div>
         <div class="stepper" style="margin:4px 0 8px">${stages.map((s, i) => `
           <div class="step ${i < cur ? "done" : ""} ${i === cur ? "active" : ""}">
             <div class="sdot">${i < cur ? "✓" : i + 1}</div>
             <div class="slab">${s}</div>
-          </div>${i < stages.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div></div>`;
+          </div>${i < stages.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>${extra}</div>`;
     };
+    /* evaluation milestone flow — the eight checkpoints of Workflow A */
+    const wfMs = WF_A_MILESTONES.map(m => ({ label: m.label, done: !!(rec.wfMilestones || {})[m.id]?.done }));
+    const firstOpenA = wfMs.findIndex(m => !m.done);
+    const msFlowA = `<div class="journey-caption" style="margin:2px 0 2px"><div><small>Evaluation milestones</small><h2 style="font-size:.95rem">Evaluation checkpoints</h2></div>
+        <b>${wfMs.filter(m => m.done).length} of ${wfMs.length} completed</b></div>
+      <div class="stepper" style="margin:0 0 4px">${wfMs.map((m, i) => `
+        <div class="step ${m.done ? "done" : i === firstOpenA ? "active" : ""}">
+          <div class="sdot">${m.done ? "✓" : i + 1}</div>
+          <div class="slab">${escHtml(m.label)}</div>
+        </div>${i < wfMs.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>`;
     document.getElementById("stageStepper").innerHTML =
-      lane("A", "Application Evaluation", WF_A_STAGES) + lane("B", "Project Development & Support", WF_B_STAGES);
+      lane("A", "Application Evaluation", WF_A_STAGES, msFlowA) + lane("B", "Project Development & Support", WF_B_STAGES);
     const stg = document.getElementById("dStage");
-    stg.textContent = rec.stage + (STAGE_INFO[rec.stage] ? " — " + STAGE_INFO[rec.stage] : "");
-    stg.style.color = STAGE_COLORS[rec.stage] || "";
-    stg.style.fontWeight = "600";
+    stg.textContent = rec.stage;
+    document.getElementById("dStageDesc").textContent = (typeof STAGE_INFO !== "undefined" && STAGE_INFO[rec.stage]) || "";
+    document.getElementById("dState").textContent = rec.state || "Active";
     const oc = document.getElementById("dOutcome");
     // the A-workflow decision stays hidden until staff record the notification milestone
     const showOutcome = rec.outcome && (rec.decisionNotified || wf === "B");
-    oc.textContent = showOutcome ? rec.outcome : (rec.state && rec.state !== "Active" ? rec.state : "—");
-    if (showOutcome || oc.textContent !== "—") oc.style.color = OUTCOME_COLORS[rec.outcome] || STATE_COLORS[rec.state] || "";
+    oc.textContent = showOutcome ? rec.outcome : "No decision announced";
 
     // --- milestones & progress reports ---
     const ms = rec.milestones || [];
+    const milestoneSummary = document.getElementById("journeyMilestones");
+    milestoneSummary.classList.toggle("hidden", wf !== "B");
+    const firstOpenB = ms.findIndex(m => m.status !== "Approved");
+    milestoneSummary.innerHTML = wf !== "B" ? "" : `<b>Project milestones</b>
+      ${ms.length ? `<div class="stepper" style="margin:10px 0 6px">${ms.map((m, i) => `
+        <div class="step ${m.status === "Approved" ? "done" : i === firstOpenB ? "active" : ""}">
+          <div class="sdot">${m.status === "Approved" ? "✓" : i + 1}</div>
+          <div class="slab">${escHtml(m.title)}</div>
+          <div class="sub2" style="font-size:.7rem">${escHtml(m.status)}</div>
+        </div>${i < ms.length - 1 ? '<div class="sline"></div>' : ""}`).join("")}</div>
+        <a href="#msCard">View milestones and submit reports</a>`
+      : "<p>Your support team has not scheduled any milestones yet.</p>"}`;
     document.getElementById("msCard").classList.toggle("hidden", !ms.length);
     document.getElementById("msList").innerHTML = ms.map(m => {
       const canReport = m.status === "Planned" || m.status === "Revision needed";
@@ -202,6 +237,11 @@ if (user) {
 
     // --- tasks assigned to applicant ---
     const myTasks = (rec.tasks || []).filter(t => t.assignedTo === "Applicant");
+    const next = myTasks.filter(t => t.status !== "Completed").sort((a,b) => (a.due || "9999").localeCompare(b.due || "9999"))[0];
+    const report = ms.find(m => m.status === "Planned" || m.status === "Revision needed");
+    document.getElementById("journeyAction").textContent = !app.submitted && app.revisionNote ? "Update your application and resubmit it for review." :
+      next ? next.task + (next.due ? " · Due " + KII.fmtDate(next.due) : "") :
+      report ? "Submit a progress report: " + report.title : "No action assigned. Check your messages for updates from KII.";
     document.getElementById("taskList").innerHTML = myTasks.length
       ? myTasks.map(t => `<div class="task-item">
           <label class="task-line ${t.status === "Completed" ? "done" : ""}">
@@ -241,9 +281,13 @@ if (user) {
           </div></div>`).join("")
       : '<p class="sub" style="margin:0">No notifications yet.</p>';
 
-    // --- chat ---
+    paintChat(rec);
+  }
+
+  function paintChat(rec) {
     const chat = amsGetChat(rec.id);
     const box = document.getElementById("chatBox");
+    if (!box) return;
     box.innerHTML = chat.length
       ? chat.map(m => `<div class="chat-msg ${m.from === "applicant" ? "mine" : "theirs"}">
           ${m.text ? `<div class="cm">${escHtml(m.text)}</div>` : ""}
@@ -381,8 +425,49 @@ if (user) {
     const s = rec.assignedToName && amsGetStaff().find(x => x.name === rec.assignedToName);
     if (s) amsNotify(s.id, `New chat message from ${fullName} (${rec.name})`, `admin.html?v=applicant&id=${encodeURIComponent(rec.id)}&tab=chat`);
     e.target.text.value = "";
+    markChatRead("app:" + rec.id, "applicant:" + user.email);
     renderTracker();
   });
 
+  /* ---------- live chat: new staff messages refresh the box and raise an alert ---------- */
+  function chatAlert() {
+    const ideas = KII.getApplications(user.email);
+    const unread = amsChatUnreadApplicant(ideas.map(i => KII.portalId(user.email, i)), "applicant:" + user.email);
+    const total = Object.values(unread).reduce((a, b) => a + b, 0);
+    const toast = document.getElementById("chatToast");
+    const badge = document.getElementById("chatBadge");
+    const currentUnread = app && unread[recId] || 0;
+    if (badge) { badge.textContent = currentUnread > 99 ? "99+" : currentUnread; badge.classList.toggle("hidden", !currentUnread); }
+    if (!toast) return;
+    if (!total) { toast.classList.add("hidden"); return; }
+    const firstId = Object.keys(unread)[0];
+    const firstIdea = ideas.find(i => KII.portalId(user.email, i) === firstId);
+    const title = firstIdea?.data?.innovation?.title || firstIdea?.data?.supporting?.title || "your application";
+    toast.innerHTML = `<b>💬 ${total} new message${total > 1 ? "s" : ""} from the KII team</b>
+      <span>on “${escHtml(title)}”</span><button type="button">Open chat</button>`;
+    toast.classList.remove("hidden");
+    toast.querySelector("button").onclick = () => {
+      if (firstIdea && (firstIdea.id || "legacy") !== (app?.id || "legacy")) {
+        KII.selectApplication(user.email, firstIdea.id || "legacy");
+        app = firstIdea; render();
+      }
+      markChatRead("app:" + firstId, "applicant:" + user.email);
+      toast.classList.add("hidden");
+      document.getElementById("chatBox")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+  }
+  window.addEventListener("kii:chat", () => {
+    chatAlert();
+    const rec = app && getRec();
+    if (rec) paintChat(rec);
+  });
+  /* a chat is marked read when the applicant interacts with it */
+  document.getElementById("chatBox")?.addEventListener("click", () => app && markChatRead("app:" + recId));
+  chatAlert();
+
   render();
+  if (openChat) { // the applicant chose "Open chat" — land on the conversation, already read
+    const box = document.getElementById("chatBox");
+    if (app && box) { markChatRead("app:" + recId); box.scrollIntoView({ block: "center" }); }
+  }
 }

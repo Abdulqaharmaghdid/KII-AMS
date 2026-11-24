@@ -107,7 +107,7 @@ function readRoute() {
 /* build nav */
 const navEl = $ams("#amsNav");
 navEl.innerHTML = NAV.filter(n => !n.perm || can(n.perm))
-  .map(n => `<a href="?v=${n.v}" data-v="${n.v}">${IC[n.icon]}${n.label}</a>`).join("");
+  .map(n => `<a href="?v=${n.v}" data-v="${n.v}">${IC[n.icon]}${n.label}${n.v === "chat" ? ' <span id="chatNavBadge" class="nav-badge hidden"></span>' : ""}</a>`).join("");
 $$ams("#amsNav a").forEach(a => a.classList.toggle("active",
   a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
 
@@ -177,6 +177,19 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".notif-wrap")) $ams("#notifDrop")?.classList.add("hidden");
 });
 renderBell();
+
+/* ---------- live chat alerts ---------- */
+if (window.KIIServer) KIIServer.chatIdentity = "staff:" + staff.id;
+let chatUnread = {};
+function renderChatBadge() {
+  chatUnread = amsChatUnreadStaff(staff.id);
+  const total = Object.values(chatUnread).reduce((a, b) => a + b, 0);
+  const badge = $ams("#chatNavBadge");
+  if (badge) { badge.textContent = total > 99 ? "99+" : total; badge.classList.toggle("hidden", !total); }
+}
+let chatViewRefresh = null;
+window.addEventListener("kii:chat", () => { renderChatBadge(); chatViewRefresh?.(); });
+renderChatBadge();
 
 /* ---------- CSV export ---------- */
 function downloadCsv(filename, rows) {
@@ -332,7 +345,42 @@ function viewDashboard(el) {
   const support = apps.reduce((s, a) => s + (a.supportApproved || 0), 0);
   const spent = apps.reduce((s, a) => s + (a.spent || 0), 0);
 
-  const stageCounts = STAGES.map(s => ({ label: s, value: apps.filter(a => a.stage === s).length, color: STAGE_COLORS[s] }));
+  const phase = P.get("phase") === "B" ? "B" : "A";
+  const evalView = phase === "A";
+  const percentage = P.get("unit") === "percent";
+  const dashboardLink = changes => {
+    const params = new URLSearchParams({ v: "dashboard", phase, unit: percentage ? "percent" : "count", from, to, ...changes });
+    return "?" + escA(params.toString());
+  };
+  const group = apps.filter(a => amsWorkflow(a) === phase);
+  const stages = evalView ? WF_A_STAGES : WF_B_STAGES;
+  const values = stages.map(s => group.filter(a => a.stage === s).length);
+  const ceiling = Math.max(1, ...values);
+  const metric = (value, label, icon, color, bg, note) => statCard(color, bg, IC[icon], value, label, note);
+  const metrics = evalView ? [
+    metric(total, "Applications received", "doc", "#1765ab", "#e3f1ff", "Submitted in selected cohort"),
+    metric(underEval, "Under Evaluation", "eval", "#9c6317", "#fff1d5", "Screening through decision"),
+    metric(group.filter(a => a.stage === "Final Decision" && live(a) && !APPROVED_OUTCOMES.includes(a.outcome)).length, "Pending decisions", "clock", "#a64443", "#ffe8e6", "At the final decision stage"),
+    metric(apps.filter(a => amsWorkflow(a) === "B" || APPROVED_OUTCOMES.includes(a.outcome)).length, "Approved for support", "shield", "#117452", "#ddf6e9", "Includes conditional approvals"),
+  ] : [
+    metric(group.length, "Supported projects", "box", "#1765ab", "#e3f1ff", "Entered Workflow B"),
+    metric(inDev, "Open projects", "gear", "#117452", "#ddf6e9", "Not yet closed or completed"),
+    metric(group.filter(a => a.state === "Awaiting Applicant" && live(a)).length, "Awaiting applicant", "clock", "#9c6317", "#fff1d5", "Applicant action required"),
+    metric(group.filter(a => ["Successfully Completed", "Partially Completed"].includes(a.outcome)).length, "Completed projects", "shield", "#117452", "#ddf6e9", "Full or partial completion"),
+  ];
+  const pipeline = (key, name, steps) => {
+    const cases = apps.filter(a => amsWorkflow(a) === key);
+    return `<section class="pipeline-row wf-${key.toLowerCase()}" aria-labelledby="flow-${key}">
+    <header><span class="flow-icon" aria-hidden="true">${key === "A" ? IC.doc : IC.box}</span>
+      <div><small>Workflow ${key}</small><h3 id="flow-${key}">${escA(name)}</h3></div>
+      <span class="flow-total">${cases.length} ${cases.length === 1 ? "case" : "cases"}</span></header>
+    <ol>${steps.map((s,i) => {
+      const count = cases.filter(a => a.stage === s).length;
+      const label = `<span class="flow-node">${key}${i+1}${count ? `<i class="flow-badge">${count}</i>` : ""}</span><strong>${escA(s)}</strong><small>${count} ${count === 1 ? "case" : "cases"}</small>`;
+      const query = new URLSearchParams({ v: "applicants", stage: s, from, to });
+      return `<li class="${count ? "occupied" : ""}">${can("view_applicants") ? `<a href="?${escA(query.toString())}">${label}</a>` : `<span>${label}</span>`}</li>`;
+    }).join("")}</ol></section>`;
+  };
   const statusMap = {};
   apps.forEach(a => {
     const k = a.outcome === "Rejected" || a.outcome === "Out of Scope" ? "Rejected" :
@@ -381,27 +429,47 @@ function viewDashboard(el) {
   el.innerHTML = `
     <div class="page-head-row">
       <div><div class="page-title">Management Dashboard</div>
-      <div class="page-sub">Overview of applications, progress and key activities. Date filters select applications by applied date; cards and activities show those applications.</div></div>
+      <div class="page-sub">Review applications, project delivery and the work that needs your attention.</div></div>
+    </div>
+    <div class="portfolio-flow" aria-label="Application pipeline">
+      ${pipeline("A", WF_A_NAME, WF_A_STAGES)}
+      <div class="flow-handoff"><span aria-hidden="true">&darr;</span> Approved or conditionally approved for support</div>
+      ${pipeline("B", WF_B_NAME, WF_B_STAGES)}
+    </div>
+    <div class="insight-switch" aria-label="Performance view">
+      ${[["A", "Evaluation", "Application review and decision", IC.doc], ["B", "Project Support", "Development, support and results", IC.box]].map(([key, title, sub, icon]) =>
+        `<a href="${dashboardLink({phase:key})}" aria-current="${phase === key ? "page" : "false"}">${icon}<span><b>${title}</b><small>${sub}</small></span></a>`).join("")}
+    </div>
+    <div class="page-head-row insight-head"><div><div class="insight-kicker">Workflow ${phase} / Performance</div>
+      <h2>${evalView ? "Evaluation" : "Project Support"} Analytics</h2><div class="sub2">Cohort selected by application date.</div></div>
       <form id="dashboardRange" class="filter-bar">
         <label>From <input type="date" name="from" value="${escA(from)}"></label>
         <label>To <input type="date" name="to" value="${escA(to)}"></label>
         <button class="abtn sm" type="submit">Apply</button>
-        <a class="abtn ghost sm" href="?v=dashboard">All dates</a>
+        <a class="abtn ghost sm" href="${dashboardLink({from:"",to:""})}">All dates</a>
       </form>
     </div>
 
-    <div class="stat-grid">
-      ${statCard("#2563eb", "#dbeafe", IC.doc, total, "Submitted Applications", drafts.length + " draft(s) in progress")}
+    <div class="insight-metrics">${metrics.join("")}</div>
+    <div class="insight-grid"><section class="ams-card"><div class="insight-chart-head"><h3>${evalView ? "Applications by Evaluation Stage" : "Projects by Support Stage"}</h3>
+      <div class="insight-units">${["count","percent"].map(u => `<a aria-current="${(u === "percent") === percentage ? "page" : "false"}" href="${dashboardLink({unit:u})}">${u === "count" ? "Count" : "Percentage"}</a>`).join("")}</div></div>
+      <div class="insight-chart">${stages.map((s,i) => {
+        const pct = group.length ? Math.round(values[i] / group.length * 100) : 0;
+        return `<div><div class="insight-plot"><i style="height:${percentage ? pct : values[i]/ceiling*100}%;--bar:${["#144b68","#0a816e","#37a794","#83cbbd","#aedfd6"][i]}"><b>${percentage ? pct+"%" : values[i]}</b></i></div><span>${escA(s)}</span></div>`;
+      }).join("")}</div></section>
+      <aside class="ams-card insight-note"><div class="insight-kicker">Reporting guide</div><h3>Separate performance reporting</h3>
+        <p>Selection and delivery answer different questions. Each chart counts a case once, at its current stage.</p>
+        <div><b>Evaluation performance</b><p>Where are applications in the review and decision process?</p></div>
+        <div><b>Project-support performance</b><p>How far have supported projects progressed toward launch?</p></div></aside></div>
+    <div class="insight-kicker">Across both workflows</div><div class="stat-grid cols5">
       ${statCard("#15803d", "#d1fae5", IC.home, active, "Active Projects")}
-      ${statCard("#b45309", "#fef3c7", IC.box, underEval, "Under Evaluation", "Workflow A — incl. pitch")}
-      ${statCard("#0d9488", "#ccfbf1", IC.gear, inDev, "In Development", "Workflow B — supported projects")}
+      ${statCard("#2563eb", "#dbeafe", IC.doc, drafts.length, "Drafts in progress")}
       ${statCard("#dc2626", "#fee2e2", IC.alertc, inactiveX, `Inactive &gt; ${inactDays} days`)}
       ${statCard("#7c3aed", "#ede9fe", IC.shield, closing, "Approaching Closure", "≤ 90 days")}
       ${statCard("#0f766e", "#ccfbf1", IC.money, amsMoney(support), "Total Support Committed", amsMoney(spent) + " spent")}
     </div>
 
-    <div class="grid-3col">
-      <div class="ams-card"><h3>Applications by Stage</h3>${barChart(stageCounts)}</div>
+    <div class="grid-2col">
       <div class="ams-card"><h3>Application Status</h3>${donut(statusSegs.length ? statusSegs : [{ label: "None", value: 1, color: "#e2e8f0" }], total, "Total")}</div>
       <div class="ams-card"><h3>Sector Distribution</h3>${donut(sectorSegs.length ? sectorSegs : [{ label: "None", value: 1, color: "#e2e8f0" }], total, "Total")}</div>
     </div>
@@ -444,7 +512,7 @@ function viewDashboard(el) {
     const form = e.currentTarget;
     const start = form.elements.from.value, end = form.elements.to.value;
     if (start && end && start > end) { alert("From date cannot be after To date."); return; }
-    const params = new URLSearchParams({ v: "dashboard" });
+    const params = new URLSearchParams({ v: "dashboard", phase, unit: percentage ? "percent" : "count" });
     if (start) params.set("from", start);
     if (end) params.set("to", end);
     go("?" + params.toString());
@@ -595,11 +663,10 @@ function workflowStepper(a) {
   };
   const stateChip = a.state ? `<span class="chip" style="background:${STATE_COLORS[a.state] || "#64748b"}22;color:${STATE_COLORS[a.state] || "#64748b"}">${escA(a.state)}</span>` : "";
   const outChip = a.outcome ? `<span class="chip" style="background:${OUTCOME_COLORS[a.outcome]}22;color:${OUTCOME_COLORS[a.outcome]}">${escA(a.outcome)}</span>` : "";
-  return `<div class="ams-card" style="padding:14px 18px">
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">${stateChip}${outChip}
-      ${a.decisionNotified ? '<span class="sub2">Applicant notified ' + amsFmtDate(a.decisionNotified) + "</span>" : ""}</div>
-    ${lane("A", "Application Evaluation", WF_A_STAGES)}
-    ${lane("B", "Project Development &amp; Support", WF_B_STAGES)}
+  return `<div class="case-journeys"><div class="ams-card">
+    ${lane("A", "Application Evaluation", WF_A_STAGES)}<footer>Evaluation decision <b>${escA(amsWorkflow(a) === "B" ? a.wfAOutcome || "Not recorded" : a.outcome || "Pending Decision")}</b></footer></div>
+    <div class="ams-card">${lane("B", "Project Development &amp; Support", WF_B_STAGES)}
+    <footer>${amsWorkflow(a) === "B" ? `Project status ${stateChip} ${outChip}` : "Project support begins after approval."}</footer></div>
   </div>`;
 }
 
@@ -647,8 +714,8 @@ function viewApplicant(el) {
       </div>
       ${a.tagline ? `<div class="quote">“${escA(a.tagline)}”</div>` : ""}
     </div>
-    ${workflowStepper(a)}
     <div class="ams-tabs">${tabs}</div>
+    ${tab === "overview" ? workflowStepper(a) : ""}
     <div id="tabBody"></div>`;
 
   const adv = $ams("#advanceBtn");
@@ -716,15 +783,35 @@ const STAGE_SUB = {
 function tabOverview(a, body) {
   const nextMeet = (a.meetings || []).filter(m => m.status !== "Done")
     .sort((x, y) => new Date(x.date) - new Date(y.date))[0];
+  const evaluation = amsWorkflow(a) === "A";
+  const milestones = evaluation ? amsMilestones(a) : a.milestones || [];
+  const complete = milestones.filter(m => evaluation ? m.done : m.status === "Approved").length;
+  const checkpoints = amsMilestones(a);
+  const reports = a.milestones || [];
+  const progressCard = (title, value, max, note) => `<div class="ams-card"><b>${title}</b><div><strong>${max ? Math.round(value/max*100)+"%" : "&mdash;"}</strong>
+    <progress class="case-meter" aria-label="${title}" value="${value}" max="${max || 1}"></progress></div><small>${note}</small></div>`;
+  const caseHref = t => `?v=applicant&id=${encodeURIComponent(a.id)}&tab=${t}`;
   body.innerHTML = `
-    <div class="stat-grid cols5">
-      <div class="stat-card"><div>${ring(a.progress || 0)}</div>
-        <div><div class="lbl">Overall Progress</div><div class="num sm">${a.progress || 0}%</div>
-        <div class="lbl"><span class="ok">● On track</span></div></div></div>
-      ${statCard("#0f766e", "#ccfbf1", IC.gear, `<span class="num sm">${escA(a.stage)}</span>`, "Current Stage", STAGE_SUB[a.stage] || "")}
-      ${statCard("#15803d", "#d1fae5", IC.money, amsMoney(a.supportApproved), "Total Support Approved", "KII Grant Support")}
-      ${statCard("#b45309", "#fef3c7", IC.pie, amsMoney(a.spent), "Amount Spent", (a.supportApproved ? Math.round(a.spent / a.supportApproved * 100) : 0) + "% of approved")}
-      ${statCard("#2563eb", "#dbeafe", IC.cal, amsDaysSince(a.lastActivity) + " days", "Days Since Last Activity", "on " + amsFmtDate(a.lastActivity))}
+    <div class="case-facts">${[["Current stage",a.stage],["Current status",a.state],["Outcome",a.outcome || (evaluation ? "Pending Decision" : "Ongoing")],["Case owner",a.assignedToName || "Unassigned"]].map(([k,v]) =>
+      `<div><small>${k}</small><b>${escA(v || "Not recorded")}</b></div>`).join("")}</div>
+    <div class="case-progress">
+      ${progressCard("Application submission", a.portalData?.submitted ? 1 : 0, a.portal ? 1 : 0, a.portal ? (a.portalData?.submitted ? "Application submitted" : "Not currently submitted") : "No portal form linked")}
+      ${progressCard("Evaluation milestones", checkpoints.filter(m => m.done).length, checkpoints.length, "Recorded evaluation checkpoints")}
+      ${progressCard("Project milestone progress", reports.filter(m => m.status === "Approved").length, reports.length, reports.length ? "Approved progress reports" : "No project milestones set")}
+    </div>
+    <div class="insight-grid"><section class="ams-card"><h3>${evaluation ? "Evaluation Milestones" : "Project Milestones"} <span class="sub2">${complete} of ${milestones.length} complete</span></h3>
+      <progress class="case-meter" aria-label="Completed milestones" value="${complete}" max="${milestones.length || 1}"></progress>
+      ${msFlowStrip(milestones.map(m => evaluation
+        ? { label: m.label, sub: m.done && m.date ? amsFmtDate(m.date) : m.owner, done: m.done }
+        : { label: m.title, sub: m.status + (m.due ? " · " + amsFmtDate(m.due) : ""), done: m.status === "Approved" }))}
+      <div class="case-table"><table class="tbl"><thead><tr><th>ID</th><th>Milestone</th><th>Status</th><th>${evaluation ? "Responsible" : "Target date"}</th></tr></thead><tbody>
+      ${milestones.map((m,i) => `<tr><td>${evaluation ? "A" : "B"}-M${i+1}</td><td><b>${escA(evaluation ? m.label : m.title)}</b></td>
+        <td>${evaluation ? `<label><input type="checkbox" data-ms="${m.id}" aria-label="${escA(m.label)}" ${m.done ? "checked" : ""} ${can("edit_applicants") || can("manage_tasks") ? "" : "disabled"}> ${m.done ? "Completed" : "Pending"}</label>${m.done && m.date ? `<small class="sub2">${amsFmtDate(m.date)}</small>` : ""}` : chipStatus(m.status)}</td><td>${evaluation ? escA(m.owner) : amsFmtDate(m.due)}</td></tr>`).join("") || '<tr><td colspan="4">No milestones planned yet.</td></tr>'}
+      </tbody></table></div></section>
+      <aside class="ams-card insight-note"><div class="insight-kicker">Workflow ${amsWorkflow(a)}</div><h3>${evaluation ? "Handover to Project Support" : "Delivery & follow-up"}</h3>
+        <p>${evaluation ? "An authorized approval moves this case into Support Planning. Conditions, if any, carry forward." : "Use milestone reports and the activity history to follow delivery and review outstanding work."}</p>
+        <div><b>${evaluation ? "Decision notification" : "Last recorded activity"}</b><p>${evaluation ? (a.decisionNotified ? amsFmtDate(a.decisionNotified) : "Not recorded") : amsFmtDate(a.lastActivity)}</p></div>
+        <a class="abtn ghost sm" href="${caseHref(evaluation ? "decisions" : "milestones")}">${evaluation ? "View decisions" : "Manage milestones"}</a></aside>
     </div>
 
     <div class="grid-32">
@@ -820,26 +907,27 @@ function tabOverview(a, body) {
         </div>
       </div>
       ${amsWorkflow(a) === "A" ? `
-      <div class="ams-card"><h3>Evaluation Milestones</h3>
-        <div class="checklist">
-          ${amsMilestones(a).map(m => `<label class="${m.done ? "done" : ""}">
-            <input type="checkbox" data-ms="${m.id}" ${m.done ? "checked" : ""} ${can("edit_applicants") || can("manage_tasks") ? "" : "disabled"}>
-            <span>${escA(m.label)}<div class="sub2">${escA(m.stage)} · ${escA(m.owner)}${m.done && m.date ? " · " + amsFmtDate(m.date) : ""}</div></span>
-          </label>`).join("")}
-        </div>
+      <div class="ams-card"><h3>Decision communication</h3>
+        <div class="sub2">Applicant notification: ${a.decisionNotified ? amsFmtDate(a.decisionNotified) : "Not recorded"}</div>
         ${a.outcome && !a.decisionNotified ? '<div class="sub2" style="margin-top:8px">The decision is hidden from the applicant until “Applicant notified of decision” is checked.</div>' : ""}
         ${(a.conditions || []).length ? `<div style="margin-top:10px"><b>Approval conditions</b>
           ${a.conditions.map((c, i) => `<label class="${c.done ? "done" : ""}" style="display:flex;gap:6px">
             <input type="checkbox" data-cond="${i}" ${c.done ? "checked" : ""} ${can("edit_applicants") ? "" : "disabled"}>
             <span>${escA(c.text)}${c.done && c.date ? ` <span class="sub2">· ${amsFmtDate(c.date)}</span>` : ""}</span></label>`).join("")}</div>` : ""}
       </div>` : `
-      <div class="ams-card"><h3>Support Tracks — ${escA(amsWfLabel(a))}</h3>
+      <div class="ams-card"><h3>Support Tracks — ${escA(amsWfLabel(a))}
+          <span class="sub2">${WF_B_TRACKS.filter(t => (((a.tracks || {})[t] || {}).sel || t === "Project Completion") && ((a.tracks || {})[t] || {}).status === "Done").length} of ${WF_B_TRACKS.filter(t => ((a.tracks || {})[t] || {}).sel || t === "Project Completion").length} done</span></h3>
+        ${msFlowStrip(WF_B_TRACKS.filter(t => ((a.tracks || {})[t] || {}).sel || t === "Project Completion")
+          .map(t => { const tr = (a.tracks || {})[t] || {};
+            return { label: t, sub: tr.status || "Not Started", done: tr.status === "Done", cur: tr.status === "In Progress" }; }))}
         <table class="tbl"><thead><tr><th style="width:26px"></th><th>Track</th><th>Status</th><th>Owner</th><th>Due</th></tr></thead><tbody>
         ${WF_B_TRACKS.map(t => { const tr = (a.tracks || {})[t] || {}; const sel = tr.sel || t === "Project Completion"; return `<tr>
           <td><input type="checkbox" data-trk-sel="${escA(t)}" ${sel ? "checked" : ""} ${t === "Project Completion" ? "disabled" : ""} ${can("edit_applicants") ? "" : "disabled"}></td>
           <td><b>${escA(t)}</b>${t === "Procurement Support" ? `<div class="sub2">${amsGetPrs().filter(p => p.appId === a.id).length} linked PR(s)</div>` : ""}</td>
-          <td>${sel ? `<select class="task-status" data-trk-st="${escA(t)}" ${can("edit_applicants") ? "" : "disabled"}>${TRACK_STATUSES.map(s => `<option ${s === (tr.status || "Not Started") ? "selected" : ""}>${s}</option>`).join("")}</select>` : '<span class="sub2">—</span>'}</td>
-          <td>${sel ? `<input class="task-status" data-trk-own="${escA(t)}" value="${escA(tr.owner || "")}" placeholder="Staff name" ${can("edit_applicants") ? "" : "disabled"}>` : ""}</td>
+          <td>${sel ? (can("edit_applicants")
+              ? `<select class="task-status" data-trk-st="${escA(t)}">${TRACK_STATUSES.map(s => `<option ${s === (tr.status || "Not Started") ? "selected" : ""}>${s}</option>`).join("")}</select>`
+              : chipStatus(tr.status || "Not Started")) : '<span class="sub2">—</span>'}</td>
+          <td>${sel ? `<select class="task-status" data-trk-own="${escA(t)}" ${can("edit_applicants") ? "" : "disabled"}>${staffNameOpts(tr.owner)}</select>` : ""}</td>
           <td>${sel ? `<input type="date" class="task-status" data-trk-due="${escA(t)}" value="${escA(tr.due || "")}" ${can("edit_applicants") ? "" : "disabled"}>` : ""}</td>
         </tr>`; }).join("")}</tbody></table>
         ${(a.conditions || []).length ? `<div style="margin-top:10px"><b>Approval conditions to meet</b>
@@ -1187,6 +1275,7 @@ function tabMilestones(a, body) {
         </div>
         <button class="abtn sm" style="margin-top:10px">Add Milestone</button>
       </form>` : ""}</div>
+      ${msFlowStrip(list.map(m => ({ label: m.title, sub: m.status + (m.due ? " · " + amsFmtDate(m.due) : ""), done: m.status === "Approved" })))}
       <table class="tbl"><thead><tr><th>Milestone</th><th>Due</th><th>Tranche</th><th>Status</th><th>Progress report</th>${canManage ? "<th>Actions</th>" : ""}</tr></thead><tbody>
       ${list.map(m => `<tr>
         <td><b>${escA(m.title)}</b>${m.deliverable ? `<div class="sub2">Evidence: ${escA(m.deliverable)}</div>` : ""}</td>
@@ -2030,6 +2119,7 @@ function tabDecisions(a, body) {
   const evals = (a.evaluations || []).filter(e => e.total != null || e.score != null);
   const avg = evals.length ? (evals.reduce((s, e) => s + (e.total ?? e.score * 20), 0) / evals.length) : null;
   body.innerHTML = `
+    ${workflowStepper(a)}
     <div class="ams-card">
       <div class="page-head-row"><h3 style="margin:0">Decisions</h3>
         ${can("make_decisions") ? `<button class="abtn sm" id="toggleDecForm">${IC.plus} Record Decision</button>` : ""}</div>
@@ -2052,10 +2142,18 @@ function tabDecisions(a, body) {
         <label class="inline-check"><input type="checkbox" name="notify" checked> Send the matching message to the applicant</label>
         <button class="abtn sm" style="margin-top:10px">Record Decision</button>
       </form>` : ""}</div>
-      <table class="tbl"><thead><tr><th>Date</th><th>Decision</th><th>By</th><th>Rationale</th></tr></thead><tbody>
-      ${(a.decisions || []).map(d => `<tr><td>${amsFmtDate(d.date)}</td><td><b>${escA(d.decision)}</b></td><td>${escA(d.by)}</td><td class="sub2">${escA(d.notes || "")}</td></tr>`).join("")
-        || '<tr><td colspan="4"><div class="empty-state">No decisions recorded.</div></td></tr>'}
-      </tbody></table>
+      ${[["A", "Workflow A — Application Evaluation", "Evaluation decisions in the order they were recorded."],
+         ["B", "Workflow B — Project Development &amp; Support", "Delivery and closure decisions in the order they were recorded."]]
+        .map(([wf, title, sub]) => {
+          const rows = (a.decisions || []).filter(d => decisionWf(a, d) === wf)
+            .slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
+          return `<h4 style="margin:14px 0 2px">${title} <span class="sub2">${rows.length} decision(s)</span></h4>
+            <div class="sub2" style="margin-bottom:6px">${sub}</div>
+            <table class="tbl"><thead><tr><th style="width:34px">#</th><th>Date</th><th>Decision</th><th>By</th><th>Rationale</th></tr></thead><tbody>
+            ${rows.map((d, i) => `<tr><td>${i + 1}</td><td>${amsFmtDate(d.date)}</td><td><b>${escA(d.decision || d.title || DECISION_TYPES[d.type]?.label || "Decision")}</b></td><td>${escA(d.by)}</td><td class="sub2">${escA(d.notes || "")}</td></tr>`).join("")
+              || `<tr><td colspan="5"><div class="empty-state">No ${wf === "A" ? "evaluation" : "support"} decisions recorded yet.</div></td></tr>`}
+            </tbody></table>`;
+        }).join("")}
     </div>`;
   const tg = $ams("#toggleDecForm", body);
   if (tg) tg.addEventListener("click", () => $ams("#decFormWrap", body).classList.toggle("hidden"));
@@ -2073,6 +2171,7 @@ function tabDecisions(a, body) {
       alert("Please write the rationale / conditions / requested changes for this decision."); return;
     }
     if (type === "transfer" && !f.dest.value.trim()) { alert("Please enter the destination organization."); return; }
+    const recWf = amsWorkflow(a); // captured before approvals may hand the case to Workflow B
     const setStage = (s) => { a.stage = s; a.stageForced = s; };
     switch (type) {
       case "advance":
@@ -2109,13 +2208,44 @@ function tabDecisions(a, body) {
       case "withdraw": amsDecide(a, "Withdrawn", notes, staff.name); a.state = "Closed"; amsSyncStatus(a); break;
     }
     const title = f.decision.value.trim() || def.label;
-    (a.decisions = a.decisions || []).unshift({ date: new Date().toISOString(), type, decision: title, by: staff.name, notes });
+    (a.decisions = a.decisions || []).unshift({ date: new Date().toISOString(), type, wf: recWf, decision: title, by: staff.name, notes });
     touch(a, { icon: "status", title: "Decision: " + title, desc: notes });
     if (f.notify.checked && def.tpl) sendTemplate(a, def.tpl, notes);
     saveAndReload(a);
   });
 }
 
+/* classify a recorded decision into Workflow A or B (older records carry no wf tag) */
+function decisionWf(a, d) {
+  if (d.wf === "A" || d.wf === "B") return d.wf;
+  const t = DECISION_TYPES[d.type]?.wf;
+  if (t === "A" || t === "B") return t;
+  /* when did the case enter Workflow B? gate log, the move activity, or the approval instant */
+  const bStart = [
+    ...(a.gates || []).filter(g => g.workflow === "B").map(g => g.date),
+    ...(a.activities || []).filter(x => String(x.title || "").startsWith("Moved to Workflow B")).map(x => x.date),
+    (a.wfMilestones || {}).decision?.date,
+  ].filter(Boolean).map(String).sort()[0];
+  if (bStart) return String(d.date) < bStart ? "A" : "B";
+  return a.wfAOutcome ? "A" : amsWorkflow(a); // approved long ago: old decisions were the evaluation era
+}
+/* connected milestone flow — same visual language as the workflow steppers */
+function msFlowStrip(items) { // items: [{label, sub, done, cur?}]
+  const firstOpen = items.findIndex(m => !m.done);
+  return items.length ? `<div class="stepper" style="padding:6px 0 10px">${items.map((m, i) => `
+    <div class="step ${m.done ? "done" : (m.cur ?? i === firstOpen) ? "current" : ""}">
+      <div class="dot2">${m.done ? "✓" : i + 1}</div>
+      <div class="sl">${escA(m.label)}${m.sub ? `<div class="sub2" style="font-weight:400">${escA(m.sub)}</div>` : ""}</div>
+    </div>`).join("")}</div>` : "";
+}
+/* staff-name dropdown options, keeping any value already stored on the record */
+function staffNameOpts(current) {
+  const names = [...new Set(amsGetStaff().filter(s => s.active !== false).map(s => s.name || s.email).filter(Boolean))];
+  const opts = [`<option value="">— Assign staff —</option>`]
+    .concat(names.map(n => `<option value="${escA(n)}" ${n === current ? "selected" : ""}>${escA(n)}</option>`));
+  if (current && !names.includes(current)) opts.push(`<option value="${escA(current)}" selected>${escA(current)}</option>`);
+  return opts.join("");
+}
 /* ----- Timeline tab ----- */
 function tabTimeline(a, body) {
   const events = [
@@ -2201,6 +2331,7 @@ function tabCommunication(a, body) {
 
 /* ----- Chat tab (team <-> applicant) ----- */
 function tabChat(a, body) {
+  if (amsChatUnreadStaff(staff.id)["app:" + a.id]) markChatRead("app:" + a.id, "staff:" + staff.id);
   const msgs = amsGetChat(a.id);
   body.innerHTML = `
     <div class="ams-card"><h3>Chat with Applicant ${a.applicantName ? `(${escA(a.applicantName)})` : ""}</h3>
@@ -2248,6 +2379,7 @@ function tabChat(a, body) {
     if (!e.target.text.value.trim() && !files.length) return;
     if (pickedEl2) pickedEl2.innerHTML = "";
     amsPostChat(a.id, { from: "staff", name: staff.name + " (KII)", text: e.target.text.value.trim(), files });
+    markChatRead("app:" + a.id, "staff:" + staff.id);
     saveAndReload(a);
   });
 }
@@ -2477,131 +2609,110 @@ function viewMeetings(el) {
 
 /* ============ VIEW: TASKS (all) ============ */
 function viewTasks(el) {
-  const filter = P.get("f") || "all";
   const fAssignee = P.get("who") || "";
-  const all = allTasks().filter(t => t.internal && (!fAssignee || t.assignedTo === fAssignee));
-  const counts = {
-    all: all.length,
-    open: all.filter(t => t.status === "Open").length,
-    prog: all.filter(t => t.status === "In Progress").length,
-    done: all.filter(t => t.status === "Completed").length,
-  };
-  const list = all.filter(t =>
-    filter === "all" || (filter === "open" && t.status === "Open") ||
-    (filter === "prog" && t.status === "In Progress") || (filter === "done" && t.status === "Completed"));
-
-  /* tasks by assignee summary */
-  const byAssignee = {};
-  allTasks().filter(t => t.internal).forEach(t => {
-    byAssignee[t.assignedTo] = byAssignee[t.assignedTo] || { open: 0, done: 0 };
-    t.status === "Completed" ? byAssignee[t.assignedTo].done++ : byAssignee[t.assignedTo].open++;
-  });
-  const assignees = [...new Set(allTasks().filter(t => t.internal).map(t => t.assignedTo).filter(Boolean))];
-
-  el.innerHTML = `
-    <div class="page-head-row">
-      <div><div class="page-title">Tasks / Follow-up</div>
-      <div class="page-sub">Internal team tasks — assign work to any staff member, track progress and deadlines</div></div>
-      <div style="display:flex;gap:8px">
-        <button class="abtn sm" id="addInternal">${IC.plus} New Internal Task</button>
-      </div>
-    </div>
-
+  const manage = can("manage_tasks");
+  const tasks = amsGetInternalTasks().filter(t => manage || t.byId === staff.id || t.assignedTo === staff.name);
+  const members = amsGetStaff().filter(s => s.active).map(s => s.name);
+  const lanes = [["Open", "To do", "open"], ["In Progress", "In progress", "prog"], ["Completed", "Completed", "done"]];
+  const visible = tasks.filter(t => !fAssignee || t.assignedTo === fAssignee);
+  const done = visible.filter(t => t.status === "Completed").length;
+  const editable = t => t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks");
+  const canAssign = t => t.byId === staff.id || can("manage_tasks");
+  const options = (names, value) => names.map(n => `<option ${n === value ? "selected" : ""}>${escA(n)}</option>`).join("");
+  const card = t => `<article class="board-card" data-card="${escA(t.id)}" draggable="${editable(t)}">
+    ${chipPriority(t.priority)}<h4>${escA(t.task)}</h4>
+    ${t.appId ? `<a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a>` : ""}
+    ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? "Overdue" : "Due"}: ${amsFmtDate(t.due)}</p>` : ""}
+    <label>Owner ${canAssign(t) ? `<select data-owner>${options([...new Set([t.assignedTo, ...members].filter(Boolean))], t.assignedTo)}</select>` : escA(t.assignedTo)}</label>
+    ${editable(t) ? `<label>Move to <select data-move>${options(lanes.map(l => l[0]), t.status)}</select></label>` : ""}
+    <details><summary>Details &amp; updates (${(t.updates || []).length})</summary>
+        ${t.desc ? `<div class="sub2"><b>Description:</b> ${escA(t.desc)}</div>` : ""}
+        <div class="sub2"><b>Assigned by:</b> ${escA(t.by || "—")} · <b>Created:</b> ${amsFmtDate(t.created)}${t.doneAt ? ` · <b>Completed:</b> ${amsFmtDate(t.doneAt)}` : ""}</div>
+        ${(t.links || []).length ? `<div class="sub2"><b>Links:</b> ${t.links.filter(l => /^https?:\/\//i.test(l)).map(l => `<a href="${escA(l)}" target="_blank" rel="noopener">${escA(l)}</a>`).join(" · ")}</div>` : ""}
+        ${(t.attachments || []).length ? `<div class="sub2"><b>Attachments:</b> ${t.attachments.map(f => f.fileId
+          ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>` : ""}
+        ${(t.updates || []).map(u => `<div class="sub2 tr-view"><b>${escA(u.by)}</b> · ${amsFmtDate(u.date)}${u.note ? ` — ${escA(u.note)}` : ""}
+          ${(u.files || []).map(f => f.fileId ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>`).join("")}
+        ${(t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks")) ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+          <button class="abtn ghost sm" data-idelay="${escA(t.id)}">Change deadline</button>
+          <input type="text" placeholder="Note / update…" data-inote="${escA(t.id)}" style="flex:1;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+          <input type="file" multiple data-ifile="${escA(t.id)}" style="font-size:.8rem">
+          <button class="abtn sm" data-iupdate="${escA(t.id)}">Post update</button>
+        </div>` : ""}
+    </details></article>`;
+  el.innerHTML = `<div class="page-head-row"><div><div class="page-title">KII team task board</div>
+    <div class="page-sub">Drag a card or use Move to. Applicant tasks stay in the applicant record.</div></div>
+    ${manage ? `<button class="abtn sm" id="addInternal">${IC.plus} Add task</button>` : ""}</div>
+    <div class="board-tools"><label>Team member <select id="boardWho"><option value="">Everyone</option>
+    ${options([...new Set([...members, ...tasks.map(t => t.assignedTo)].filter(Boolean))], fAssignee)}</select></label>
+    <span>${done} of ${visible.length} completed</span><progress aria-label="Team task completion" value="${done}" max="${visible.length || 1}"></progress>
+    ${P.get("f") ? '<a href="?v=tasks">Show all columns</a>' : ""}</div>
     <div class="ams-card hidden" id="internalFormCard"><h3>New Internal Task</h3>
       <form id="internalTaskForm" class="inline-form">
         <div class="grid-2">
-          <div><label>Task *</label><input name="task" required></div>
-          <div><label>Description</label><input name="desc"></div>
+          <div><label for="boardTitle">Task *</label><input id="boardTitle" name="task" required></div>
           <div><label>Assign To</label><select name="assignedTo">
-            ${staffNames().map(n => `<option ${n === staff.name ? "selected" : ""}>${escA(n)}</option>`).join("")}</select></div>
-          <div><label>Deadline</label><input type="date" name="due" required></div>
+            ${members.map(n => `<option ${n === (fAssignee || staff.name) ? "selected" : ""}>${escA(n)}</option>`).join("")}</select></div>
+          </div><details><summary>Details, deadline and attachments</summary><div class="grid-2">
+          <div><label>Description</label><input name="desc"></div>
+          <div><label>Deadline</label><input type="date" name="due"></div>
           <div><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select></div>
           <div><label>Related applicant (optional)</label><select name="appId"><option value="">— Internal (no applicant) —</option>
             ${amsGetApplicants().map(a => `<option value="${escA(a.id)}">${escA(a.name)}</option>`).join("")}</select></div>
           <div><label>Reference links (one per line)</label><textarea name="links" rows="2" placeholder="https://…"></textarea></div>
           <div><label>Attachments (files, images…)</label><input type="file" name="files" multiple></div>
         </div>
-        <div style="margin-top:10px;display:flex;gap:8px">
+        </details><div style="margin-top:10px;display:flex;gap:8px">
           <button class="abtn sm" type="submit">Create Task</button>
           <button class="abtn ghost sm" type="button" id="cancelInternal">Cancel</button>
         </div>
       </form>
     </div>
 
-    ${(() => { const at = [];
-      return at.length ? `<div class="ams-card"><h3>Tasks Sent to Applicants <span class="sub2">${at.filter(t => t.status !== "Completed").length} open</span></h3>
-        <table class="tbl"><thead><tr><th>Task</th><th>Applicant</th><th>Assigned By</th><th>Due Date</th><th>Status</th></tr></thead><tbody>
-        ${at.map(t => `<tr><td><b>${escA(t.task)}</b>${t.desc ? `<div class="sub2">${escA(t.desc)}</div>` : ""}
-          ${t.response ? `<div class="sub2" style="color:#166e4a">response received${(t.response.files || []).length ? ` · ${t.response.files.length} file(s)` : ""}</div>` : ""}</td>
-          <td><a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a></td>
-          <td>${escA(t.by || "—")}</td>
-          <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)} (overdue)</span>` : amsFmtDate(t.due)}</td>
-          <td>${chipStatus(t.status)}</td></tr>`).join("")}
-        </tbody></table></div>` : ""; })()}
-
-    <div class="ams-card"><h3>Tasks by Team Member</h3>
-      <div class="filter-chips" style="margin:0">
-        <button class="${!fAssignee ? "on" : ""}" data-go="?v=tasks">Everyone</button>
-        ${assignees.map(n => `<button class="${fAssignee === n ? "on" : ""}"
-          data-go="?v=tasks&who=${encodeURIComponent(n)}">${escA(n)}
-          (${byAssignee[n].open} open / ${byAssignee[n].done} done)</button>`).join("")}
-      </div>
-    </div>
-
-    <div class="ams-card">
-      <div class="filter-chips">
-        <button data-f="all" class="${filter === "all" ? "on" : ""}">All (${counts.all})</button>
-        <button data-f="open" class="${filter === "open" ? "on" : ""}">Open (${counts.open})</button>
-        <button data-f="prog" class="${filter === "prog" ? "on" : ""}">In Progress (${counts.prog})</button>
-        <button data-f="done" class="${filter === "done" ? "on" : ""}">Completed (${counts.done})</button>
-        <span class="spacer"></span>
-        <button class="btn-filter">${IC.filter} Filter</button>
-      </div>
-      <table class="tbl"><thead><tr>
-        <th style="width:26px"><input type="checkbox" id="chkAll"></th>
-        <th>Task</th><th>Description</th><th>Applicant</th><th>Assigned To</th><th>Due Date</th><th>Status</th><th>Priority</th><th>Actions</th>
-      </tr></thead><tbody>
-      ${list.map(t => `<tr>
-        <td><input type="checkbox" class="chk"></td>
-        <td><b>${escA(t.task)}</b>${t.internal ? ' <span class="chip" style="background:#e0f2fe;color:#075985">Internal</span>' : ""}
-          ${(t.links || []).length || (t.attachments || []).length || (t.updates || []).length ? `<div class="sub2">${(t.links || []).length ? `${t.links.length} link(s) · ` : ""}${(t.attachments || []).length ? `${t.attachments.length} file(s)` : ""}${(t.updates || []).length ? ` · ${t.updates.length} update(s)` : ""}</div>` : ""}</td>
-        <td class="sub2">${escA(t.desc || "")}</td>
-        <td>${t.appId ? `<a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a>` : escA(t.appName)}</td>
-        <td>${t.assignedTo === "Applicant" ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">Applicant</span>' : escA(t.assignedTo)}</td>
-        <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)}</span>` : amsFmtDate(t.due)}</td>
-        <td>${chipStatus(t.status)}</td><td>${chipPriority(t.priority)}</td>
-        <td>${t.internal ? `<button class="abtn ghost sm" data-itoggle="${escA(t.id)}">Details</button>` : `<span class="act-dots">${IC.dots}</span>`}</td>
-      </tr>
-      ${t.internal ? `<tr class="hidden" data-idetail="${escA(t.id)}"><td colspan="9"><div class="itask-detail">
-        ${t.desc ? `<div class="sub2"><b>Description:</b> ${escA(t.desc)}</div>` : ""}
-        <div class="sub2"><b>Assigned by:</b> ${escA(t.by || "—")} · <b>Created:</b> ${amsFmtDate(t.created)}${t.doneAt ? ` · <b>Completed:</b> ${amsFmtDate(t.doneAt)}` : ""}</div>
-        ${(t.links || []).length ? `<div class="sub2"><b>Links:</b> ${t.links.map(l => `<a href="${escA(l)}" target="_blank" rel="noopener">${escA(l)}</a>`).join(" · ")}</div>` : ""}
-        ${(t.attachments || []).length ? `<div class="sub2"><b>Attachments:</b> ${t.attachments.map(f => f.fileId
-          ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>` : ""}
-        ${(t.updates || []).map(u => `<div class="sub2 tr-view"><b>${escA(u.by)}</b> · ${amsFmtDate(u.date)}${u.note ? ` — ${escA(u.note)}` : ""}
-          ${(u.files || []).map(f => f.fileId ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>`).join("")}
-        ${(t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks")) ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
-          ${t.status === "Open" ? `<button class="abtn blue sm" data-istart="${escA(t.id)}">▶ Start</button>` : ""}
-          ${t.status !== "Completed" ? `<button class="abtn ghost sm" data-idelay="${escA(t.id)}">Delay</button>` : ""}
-          ${t.status !== "Completed" ? `<button class="abtn sm" data-idone="${escA(t.id)}">✓ Complete</button>` : ""}
-          <input type="text" placeholder="Note / update…" data-inote="${escA(t.id)}" style="flex:1;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
-          <input type="file" multiple data-ifile="${escA(t.id)}" style="font-size:.8rem">
-          <button class="abtn sm" data-iupdate="${escA(t.id)}">Post update</button>
-        </div>` : ""}
-      </div></td></tr>` : ""}`).join("") || '<tr><td colspan="9"><div class="empty-state">No tasks.</div></td></tr>'}
-      </tbody></table>
-    </div>`;
-  $$ams(".filter-chips button[data-f]", el).forEach(b =>
-    b.addEventListener("click", () => {
-      const who = fAssignee ? "&who=" + encodeURIComponent(fAssignee) : "";
-      go(`?v=tasks&f=${b.dataset.f}${who}`);
-    }));
-  const ca = $ams("#chkAll", el);
-  if (ca) ca.addEventListener("change", () => $$ams(".chk", el).forEach(c => c.checked = ca.checked));
-
+    <div class="team-board">${lanes.filter(l => !["open", "prog", "done"].includes(P.get("f")) || P.get("f") === l[2]).map(([status, label, key]) => {
+      const group = visible.filter(t => (t.status || "Open") === status);
+      return `<section class="board-lane ${key}" data-lane="${status}"><h3>${label} <small>${group.length}</small></h3>
+        ${group.map(card).join("") || '<p class="sub2">No tasks here.</p>'}
+        ${manage ? `<button class="abtn ghost sm" data-add="${status}">+ Add task</button>` : ""}</section>`;
+    }).join("")}</div>`;
+  $ams("#boardWho", el).onchange = e => nav("?v=tasks&who=" + encodeURIComponent(e.target.value));
+  const move = (id, status) => {
+    const t = amsGetInternalTasks().find(t => t.id === id);
+    if (!t || !editable(t) || t.status === status || !lanes.some(l => l[0] === status)) return;
+    const date = new Date().toISOString();
+    amsUpdateInternalTask(id, { status, doneAt: status === "Completed" ? date : null,
+      updates: [...(t.updates || []), { by: staff.name, date, note: `${t.status} to ${status}`, files: [] }] });
+    iNotify(t, `${staff.name} moved "${t.task}" to ${status}.`); route();
+  };
+  $$ams("[data-card]", el).forEach(c => {
+    const id = c.dataset.card;
+    c.ondragstart = e => { e.dataTransfer.setData("application/x-kii-task", id); e.dataTransfer.effectAllowed = "move"; };
+    const select = $ams("[data-move]", c), owner = $ams("[data-owner]", c);
+    if (select) select.onchange = () => move(id, select.value);
+    if (owner) owner.onchange = () => {
+      const t = amsGetInternalTasks().find(t => t.id === id);
+      if (!t || !canAssign(t) || !members.includes(owner.value)) return;
+      amsUpdateInternalTask(id, { assignedTo: owner.value });
+      const next = amsGetStaff().find(s => s.active && s.name === owner.value);
+      if (next && next.id !== staff.id) amsNotify(next.id, `Assigned to you: "${t.task}"`, "admin.html?v=tasks");
+      route();
+    };
+  });
+  $$ams("[data-lane]", el).forEach(l => {
+    l.ondragover = e => { if (e.dataTransfer.types.includes("application/x-kii-task")) e.preventDefault(); };
+    l.ondrop = e => { e.preventDefault(); move(e.dataTransfer.getData("application/x-kii-task"), l.dataset.lane); };
+  });
   /* internal task creation + updates */
   const iCard = $ams("#internalFormCard", el);
-  $ams("#addInternal", el)?.addEventListener("click", () => iCard.classList.toggle("hidden"));
+  let initialStatus = "Open";
+  const openForm = status => {
+    initialStatus = status;
+    $ams("h3", iCard).textContent = `New task: ${status}`;
+    iCard.classList.remove("hidden");
+    $ams("[name=task]", iCard).focus();
+  };
+  $ams("#addInternal", el)?.addEventListener("click", () => openForm("Open"));
+  $$ams("[data-add]", el).forEach(b => b.onclick = () => openForm(b.dataset.add));
   $ams("#cancelInternal", el)?.addEventListener("click", () => iCard.classList.add("hidden"));
   const saveFiles = async (input) => {
     const out = [];
@@ -2613,55 +2724,45 @@ function viewTasks(el) {
   };
   $ams("#internalTaskForm", el)?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!manage) return;
     const f = e.target;
+    if (!f.task.value.trim()) return f.task.focus();
+    const submit = f.querySelector("[type=submit]");
+    submit.disabled = true;
+    let attachments;
+    try { attachments = await saveFiles(f.files); }
+    finally { submit.disabled = false; }
     const app = amsGetApplicants().find(a => a.id === f.appId.value);
     const list = amsGetInternalTasks();
     list.unshift({
       id: amsUid("it"), task: f.task.value.trim(), desc: f.desc.value.trim(),
       assignedTo: f.assignedTo.value, by: staff.name, byId: staff.id,
-      due: f.due.value, status: "Open", priority: f.priority.value,
+      due: f.due.value, status: initialStatus, priority: f.priority.value,
+      doneAt: initialStatus === "Completed" ? new Date().toISOString() : null,
       appId: f.appId.value || "", appName: app ? app.name : "— Internal —",
       links: f.links.value.split("\n").map(s => s.trim()).filter(Boolean),
-      attachments: await saveFiles(f.files), updates: [], created: new Date().toISOString(),
+      attachments, updates: [], created: new Date().toISOString(),
     });
     amsSaveInternalTasks(list);
     const s = amsGetStaff().find(x => x.name === f.assignedTo.value);
     if (s && s.id !== staff.id)
-      amsNotify(s.id, `New internal task from ${staff.name}: "${f.task.value.trim()}" (due ${amsFmtDate(f.due.value)})`, "admin.html?v=tasks");
-    nav("?v=tasks");
+      amsNotify(s.id, `New internal task from ${staff.name}: "${f.task.value.trim()}"`, "admin.html?v=tasks");
+    if (fAssignee && fAssignee !== f.assignedTo.value) nav("?v=tasks&who=" + encodeURIComponent(f.assignedTo.value));
+    else if (P.get("f")) nav("?v=tasks");
+    else route();
   });
-  $$ams("[data-itoggle]", el).forEach(b => b.addEventListener("click", () =>
-    $ams(`[data-idetail="${b.dataset.itoggle}"]`, el).classList.toggle("hidden")));
   const iNotify = (t, text) => { if (t && t.byId !== staff.id) amsNotify(t.byId, text, "admin.html?v=tasks"); };
-  $$ams("[data-istart]", el).forEach(b => b.addEventListener("click", () => {
-    amsUpdateInternalTask(b.dataset.istart, { status: "In Progress" });
-    const t = amsGetInternalTasks().find(x => x.id === b.dataset.istart);
-    iNotify(t, `Task started: "${t.task}" by ${staff.name}`);
-    nav("?v=tasks");
-  }));
   $$ams("[data-idelay]", el).forEach(b => b.addEventListener("click", () => {
     const t = amsGetInternalTasks().find(x => x.id === b.dataset.idelay);
     const nd = prompt(`New deadline for "${t.task}" (currently ${t.due}):`, t.due);
     if (!nd) return;
+    if (!KII.validDate(nd)) return alert("Use a date in YYYY-MM-DD format.");
     const reason = prompt("Reason for the delay (optional):") || "";
     amsUpdateInternalTask(t.id, {
       due: nd, updates: [...(t.updates || []), { by: staff.name, date: new Date().toISOString(),
         note: `Deadline moved ${amsFmtDate(t.due)} → ${amsFmtDate(nd)}${reason ? " — " + reason : ""}`, files: [] }],
     });
     iNotify(t, `Task deadline moved to ${amsFmtDate(nd)}: "${t.task}"`);
-    nav("?v=tasks");
-  }));
-  $$ams("[data-idone]", el).forEach(b => b.addEventListener("click", async () => {
-    const id = b.dataset.idone;
-    const note = $ams(`[data-inote="${id}"]`, el)?.value.trim() || "";
-    const files = await saveFiles($ams(`[data-ifile="${id}"]`, el));
-    const t = amsGetInternalTasks().find(x => x.id === id);
-    amsUpdateInternalTask(id, {
-      status: "Completed", doneAt: new Date().toISOString(),
-      updates: [...(t.updates || []), { by: staff.name, date: new Date().toISOString(),
-        note: "Completed" + (note ? " — " + note : ""), files }],
-    });
-    iNotify(t, `Task completed: "${t.task}" by ${staff.name}`);
     nav("?v=tasks");
   }));
   $$ams("[data-iupdate]", el).forEach(b => b.addEventListener("click", async () => {
@@ -2719,11 +2820,13 @@ function viewChat(el) {
         <div class="chat-rooms-h">Internal — Team</div>
         ${teamRooms.map(r => `<a class="chat-room ${cur && r.room === cur.room ? "on" : ""}" href="?v=chat&room=${encodeURIComponent(r.room)}">
           <span class="chat-av">${escA(r.name.slice(0, 2).toUpperCase())}</span>
-          <span><b>${escA(r.name)}</b><small>${escA(r.kind)}</small></span></a>`).join("")}
+          <span><b>${escA(r.name)}</b><small>${escA(r.kind)}</small></span>
+          ${chatUnread[r.room] ? `<span class="room-unread">${chatUnread[r.room]}</span>` : ""}</a>`).join("")}
         <div class="chat-rooms-h" style="border-top:1px solid #eef1f5;margin-top:6px;padding-top:10px">External — Applicants</div>
         ${applicantRooms.map(r => `<a class="chat-room ${cur && r.room === cur.room ? "on" : ""}" href="?v=chat&room=${encodeURIComponent(r.room)}">
           <span class="chat-av" style="background:#0e7490">${escA(r.name.slice(0, 2).toUpperCase())}</span>
-          <span><b>${escA(r.name)}</b><small>${escA(r.kind)}</small></span></a>`).join("")
+          <span><b>${escA(r.name)}</b><small>${escA(r.kind)}</small></span>
+          ${chatUnread[r.room] ? `<span class="room-unread">${chatUnread[r.room]}</span>` : ""}</a>`).join("")
           || '<div class="sub2" style="padding:6px 10px">No applicants yet.</div>'}
       </div>
       <div class="chat-main ams-card" style="margin:0;display:flex;flex-direction:column">
@@ -2747,15 +2850,27 @@ function viewChat(el) {
         : '<div class="empty-state" style="padding:40px">Select a person, project group or applicant on the left to start chatting.</div>'}
       </div>
     </div>`;
+  if (cur && chatUnread[cur.room]) markChatRead(cur.room, "staff:" + staff.id); // only consume real unread — a bare re-render must not loop
   const box = $ams("#schatBox", el);
   if (box) box.scrollTop = box.scrollHeight;
-  el.addEventListener("click", async (e) => {
-    const a = e.target.closest(".chat-file.view-upload, .view-upload.chat-file");
-    if (!a) return;
-    e.preventDefault();
-    const f = await KII.getFile(a.dataset.fid);
-    if (f) window.open(URL.createObjectURL(f), "_blank");
-  });
+  if (!el.dataset.chatFileBound) {
+    el.dataset.chatFileBound = "1";
+    el.addEventListener("click", async (e) => {
+      const a = e.target.closest(".chat-file.view-upload, .view-upload.chat-file");
+      if (!a) return;
+      e.preventDefault();
+      const f = await KII.getFile(a.dataset.fid);
+      if (f) window.open(URL.createObjectURL(f), "_blank");
+    });
+  }
+  /* a new message arrives while this view is open — re-render without losing a draft reply */
+  chatViewRefresh = () => {
+    if (P.get("v") !== "chat") { chatViewRefresh = null; return; }
+    const draft = $ams('#schatForm input[name=text]', el)?.value || "";
+    viewChat(el);
+    const ni = $ams('#schatForm input[name=text]', el);
+    if (ni && draft) { ni.value = draft; }
+  };
   const pickedEl = $ams("#chatPicked", el);
   const showPicked = (inp) => { if (pickedEl) pickedEl.innerHTML = [...inp.files].map(f => `<span class="chat-file">📎 ${escA(f.name)}</span>`).join(""); };
   $ams('#schatForm input[type=file]', el)?.addEventListener("change", (e) => showPicked(e.target));
@@ -2776,12 +2891,14 @@ function viewChat(el) {
     if (pickedEl) pickedEl.innerHTML = "";
     if (cur.external) {
       amsPostChat(cur.appId, { from: "staff", name: staff.name + " (KII)", text, files });
+      markChatRead(cur.room, "staff:" + staff.id);
     } else {
       amsPostStaffChat(cur.room, { fromId: staff.id, fromName: staff.name, text, files });
       if (cur.direct) amsNotify(cur.direct, `Message from ${staff.name}: "${text.slice(0, 60)}"`, `admin.html?v=chat&room=${encodeURIComponent(cur.room)}`);
       if (cur.grp) {
         cur.grp.members.filter(id => id !== staff.id).forEach(id =>
           amsNotify(id, `${cur.grp.name}: ${staff.name} — "${text.slice(0, 60)}"`, `admin.html?v=chat&room=${encodeURIComponent(cur.room)}`));
+        markChatRead(cur.room, "staff:" + staff.id);
         if (cur.grp.appId) amsPostChat(cur.grp.appId, { from: "staff", name: staff.name + ` (KII · ${cur.grp.name})`, text });
       }
     }
@@ -3872,6 +3989,7 @@ function viewSettings(el) {
     if (f.pw.value.length < 8 || !/[A-Za-z]/.test(f.pw.value) || !/\d/.test(f.pw.value)) { alert("Use at least 8 characters with letters and numbers."); return; }
     if (KII.checkPassword(staff, f.pw.value)) { alert("Please choose a password different from the current one."); return; }
     amsUpdateStaff(staff.id, { ...amsPwFields(f.pw.value), password: undefined, mustChangePassword: false });
+    staff.mustChangePassword = false;
     amsAudit(staff.name, "Password changed", "");
     alert("Password updated.");
     nav("?v=settings");
@@ -4130,7 +4248,7 @@ const ROUTES = {
 };
 const VIEW_PERM = {
   applicants: "view_applicants", applicant: "view_applicants", meetings: "manage_meetings",
-  tasks: "manage_tasks", evaluations: "evaluate",
+  evaluations: "evaluate",
   reports: "view_reports", documents: "view_applicants", team: "manage_staff", formbuilder: "manage_form", reportdoc: "view_reports",
 };
 

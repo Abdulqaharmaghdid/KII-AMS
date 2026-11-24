@@ -7,13 +7,19 @@
   const applicationId = params.get("application") || KII.selectedApplication(user.email);
   let app = KII.getApplication(user.email, applicationId);
   if (!app) { location.href = "dashboard.html"; return; }
+  const showForm = () => {
+    document.querySelector(".app-shell").classList.remove("hidden");
+    document.getElementById("appLoading").hidden = true;
+  };
   if (!app.schemaVersion && (app.submitted || app.status === "Withdrawn")) {
     const script = document.createElement("script");
-    script.src = "js/application-legacy.js?v=form-13";
+    script.src = "js/application-legacy.js?v=srv-43";
+    script.onload = showForm;
+    script.onerror = () => { document.getElementById("appLoading").firstChild.textContent = "The archived application could not load. Reload to try again. "; };
     document.body.appendChild(script);
     return;
   }
-  await KIILocations.ready;
+  if (!app.submitted && app.status !== "Withdrawn") await KIILocations.ready;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const esc = KII.escapeHtml;
@@ -947,7 +953,7 @@
   }
   function renderReview() {
     const steps = schema.filter(s => s.id !== "review");
-    const results = steps.map((s, i) => { const d = app.data[s.id] || {}; return { s, i, d, errors: validate(s.fields, d) }; });
+    const results = steps.map((s, i) => { const d = app.data[s.id] || {}; return { s, i, d, errors: locked() ? [] : validate(s.fields, d) }; });
     const incomplete = results.filter(r => r.errors.length);
     const title = app.data.innovation?.title || "Untitled idea";
     const submittedAt = app.resubmittedAt || app.submittedAt;
@@ -985,7 +991,7 @@
             <div class="report-section-head">
               <h3><span class="report-part">Part ${r.i + 1}</span><span class="report-part-title">${esc(r.s.title)}</span></h3>
               <div class="report-section-tools">
-                <span class="report-chip ${r.errors.length ? "warn" : "ok"}">${r.errors.length ? `${r.errors.length} missing` : "Complete"}</span>
+                <span class="report-chip ${r.errors.length ? "warn" : "ok"}">${locked() ? "Read-only" : r.errors.length ? `${r.errors.length} missing` : "Complete"}</span>
                 ${!locked() ? `<button type="button" class="btn btn-secondary btn-sm" data-edit="${r.s.id}">Edit</button>` : ""}
               </div>
             </div>
@@ -1128,10 +1134,12 @@
     }
     location.href = "dashboard.html";
   }));
-  await persist(); render(current);
+  app.completedSections ||= [];
+  if (!locked()) await persist();
+  render(current);
+  showForm();
   // Exposes the form definition for focused local regression tests without a server.
   window.KIIMergedForm = { schema, validate, migrate, active, summary, render, collect, persist, get application() { return app; } };
 })().catch(error => {
-  const alert = document.getElementById("alert");
-  alert.textContent = error.message; alert.classList.remove("hidden");
+  document.getElementById("appLoading").firstChild.textContent = `Could not open your application: ${error.message} `;
 });

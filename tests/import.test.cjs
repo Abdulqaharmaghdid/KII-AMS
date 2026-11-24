@@ -35,9 +35,17 @@ const { user, application } = require("./application.test.cjs");
     await p.goto(BASE + "/login.html");
     await p.fill("#loginEmail", "test@example.org"); await p.fill("#loginPassword", "Secret123");
     await Promise.all([p.waitForURL(/dashboard/), p.click("#loginForm button[type=submit]")]);
-    await p.goto(BASE + "/application.html?application=v&s=review");
+    let catalogueRequests = 0;
+    await p.route("**/world-cities.csv", r => { catalogueRequests++; return r.abort(); });
+    const storedApplication = () => p.evaluate(() => localStorage.getItem("kii_app_test@example.org::v"));
+    const before = await storedApplication();
+    await p.click("#openBtn");
     await p.waitForSelector(".report");
-    assert.ok((await p.locator(".report").innerText()).includes("HUM001"), "imported application renders");
+    await p.reload();
+    await p.waitForSelector(".report");
+    assert.ok((await p.locator(".report").innerText()).includes("HUM001"), "selected report survives refresh");
+    assert.equal(catalogueRequests, 0, "read-only navigation does not request the city catalogue");
+    assert.equal(await storedApplication(), before, "opening and refreshing a submitted idea do not rewrite it");
     if (SHOTS) await p.screenshot({ path: path.join(SHOTS, "imp-review.png") });
 
     /* a different browser (e.g. an office PC): staff */

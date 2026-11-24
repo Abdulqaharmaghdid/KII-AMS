@@ -101,14 +101,15 @@ function context(req) {
   }
   return ctx;
 }
-function startSession(res, kind, subject) {
+const isHttps = req => req.socket.encrypted || req.headers["x-forwarded-proto"] === "https";
+function startSession(req, res, kind, subject) {
   const token = crypto.randomBytes(32).toString("hex");
   q.sessPut.run(token, kind, subject, Date.now(), Date.now());
-  addCookie(res, `${COOKIE[kind]}=${token}; HttpOnly; SameSite=Lax; Path=/`);
+  addCookie(res, `${COOKIE[kind]}=${token}; HttpOnly; SameSite=Lax; Path=/` + (isHttps(req) ? "; Secure" : ""));
 }
 function endSession(req, res, kind) {
   const t = cookies(req)[COOKIE[kind]]; if (t) q.sessDel.run(t);
-  addCookie(res, `${COOKIE[kind]}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  addCookie(res, `${COOKIE[kind]}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` + (isHttps(req) ? "; Secure" : ""));
 }
 function addCookie(res, c) { const prev = res.getHeader("Set-Cookie") || []; res.setHeader("Set-Cookie", [...prev, c]); }
 const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && perm === "manage_form");
@@ -116,11 +117,11 @@ const who = ctx => ctx.staff ? "staff:" + ctx.staff.id : ctx.applicant ? "applic
 
 /* ---------- access rules ---------- */
 const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending"]);
-const SERVER_ONLY = new Set(["kii_code_counters"]);
+const SERVER_ONLY = new Set(["kii_code_counters", "kii_chat_reads"]);
 const PUBLIC = new Set(["kii_ams_settings", "kii_form_custom", "kii_form_schema", "kii_ams_seeded_v1", "kii_ams_clean_v1"]);
 const SECRET = ["passHash", "passSalt", "password"];
-const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id" };
-const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit"]);
+const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id" };
+const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit", "kii_ams_itasks"]);
 const CAPS = { kii_ams_notifs: 5000, kii_ams_messages: 5000, kii_ams_audit: 5000 };
 /* staff-only parts of a case record: hidden from the applicant and never writable by them */
 const APPLICANT_HIDDEN = ["evaluations", "decisions", "kpis", "kpiSheets", "checklist", "procurement", "documents", "meetings",
@@ -138,6 +139,8 @@ function readable(ctx, key, value) {
   if (PUBLIC.has(key)) return value;
   const parse = () => { try { return JSON.parse(value); } catch { return null; } };
   if (ctx.staff) {
+    if (key === "kii_ams_itasks" && !can(ctx.staff, "manage_tasks"))
+      return JSON.stringify((parse() || []).filter(t => t.byId === ctx.staff.id || t.assignedTo === ctx.staff.name));
     if (key === "kii_users" || key === "kii_staff") return JSON.stringify((parse() || []).map(strip));
     return value;
   }
@@ -171,12 +174,19 @@ function canSet(ctx, key) {
   if (!ctx.staff && !ctx.applicant) return false;
   if (CLIENT_ONLY.has(key)) return true;
   if (SERVER_ONLY.has(key) || ITEM_KEYS[key] || key === "kii_ams_audit" || key === "kii_ams_chat") return false;
-  if (key === "kii_form_schema" || key === "kii_ams_seeded_v1" || key === "kii_ams_clean_v1") return true;
+  if (key === "kii_form_schema") return true; /* shape-validated in applyOps; self-healing catalog */
+  if (key === "kii_ams_seeded_v1" || key === "kii_ams_clean_v1") return can(ctx.staff, "manage_staff");
   if (key === "kii_ams_settings" || key === "kii_invite") return can(ctx.staff, "manage_staff");
   if (key === "kii_form_custom") return can(ctx.staff, "manage_form");
   if (ctx.staff) return key.startsWith("kii_");
   return ownsAppKey(key, ctx.applicant) || lc(key) === "kii_selected_" + ctx.applicant;
 }
+/* staff roles that legitimately mutate applicant records (record edits, evaluations,
+   decisions, tasks, meetings, finance, procurement, documents). View-only roles
+   (e.g. focal_point) hold none of these and cannot write records. */
+const STAFF_DATA_PERMS = ["edit_applicants", "evaluate", "manage_tasks", "make_decisions",
+  "manage_meetings", "manage_financials", "manage_procurement", "manage_documents", "manage_staff"];
+const staffCanWriteData = st => STAFF_DATA_PERMS.some(p => can(st, p));
 
 /* item-level merge so two people editing different records never overwrite each other */
 function applyItems(ctx, op, rejected) {
@@ -188,6 +198,18 @@ function applyItems(ctx, op, rejected) {
     let next = { ...item };
     if (key === "kii_users" || key === "kii_staff") for (const f of SECRET) if (!(f in item) && cur && f in cur) next[f] = cur[f];
     if (st) {
+      if (key === "kii_ams_applicants" && !staffCanWriteData(st)) { rejected.push(key + ":" + idOf(item)); continue; }
+      if (key === "kii_users" && !can(st, "manage_staff")) { rejected.push(key + ":" + idOf(item)); continue; }
+      if (key === "kii_ams_prs" && !can(st, "manage_procurement") && cur && cur.requester?.id !== st.id) { rejected.push(key + ":" + idOf(item)); continue; }
+      if (key === "kii_ams_itasks") {
+        if (!cur && !can(st, "manage_tasks")) { rejected.push(key + ":" + idOf(item)); continue; }
+        if (cur && !can(st, "manage_tasks") && cur.byId !== st.id &&
+          (cur.assignedTo !== st.name || item.assignedTo !== cur.assignedTo)) {
+          rejected.push(key + ":" + idOf(item)); continue;
+        }
+        next.byId = cur ? cur.byId : st.id;
+        next.by = cur ? cur.by : st.name;
+      }
       if (key === "kii_staff" && !can(st, "manage_staff")) {
         if (!cur || cur.id !== st.id) { rejected.push(key + ":" + idOf(item)); continue; }
         next = { ...cur }; for (const f of STAFF_SELF_FIELDS) if (f in item) next[f] = item[f];
@@ -202,7 +224,7 @@ function applyItems(ctx, op, rejected) {
       if (key === "kii_users") { next = { ...cur, ...omit(item, SECRET) }; }
       if (key === "kii_ams_applicants") {
         for (const f of APPLICANT_LOCKED) { if (cur && f in cur) next[f] = cur[f]; else delete next[f]; }
-        if (!cur) { next.stage = "Submitted Form"; next.status = next.status === "Inactive" ? "Inactive" : "Active"; }
+        if (!cur) { next.stage = "Submission Form"; next.workflow = "A"; next.status = next.status === "Inactive" ? "Inactive" : "Active"; }
       }
     }
     if (i >= 0) list[i] = next; else if (NEWEST_FIRST.has(key)) list.unshift(next); else list.push(next);
@@ -210,7 +232,9 @@ function applyItems(ctx, op, rejected) {
   for (const id of op.remove || []) {
     const i = list.findIndex(x => idOf(x) === lc(id)); if (i < 0) continue;
     const cur = list[i];
-    const ok = st ? !(key === "kii_staff" && !can(st, "manage_staff"))
+    const ok = st ? !(key === "kii_staff" && !can(st, "manage_staff")) && !(key === "kii_ams_itasks" && cur.byId !== st.id && !can(st, "manage_tasks"))
+      && !(key === "kii_ams_applicants" && !staffCanWriteData(st)) && !(key === "kii_users" && !can(st, "manage_staff"))
+      && !(key === "kii_ams_prs" && !can(st, "manage_procurement") && cur.requester?.id !== st.id)
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);
   }
@@ -228,10 +252,11 @@ function applyOps(ctx, ops) {
       const items = (op.items || []).filter(x => x && typeof x === "object").map(x => ({ ...x, by: x.by || who(ctx) }));
       store(key, [...items, ...json(key, [])].slice(0, CAPS[key]), who(ctx)); continue;
     }
-    if (op.op === "props" && key === "kii_ams_chat") {
+    if (op.op === "props" && (key === "kii_ams_chat" || key === "kii_ams_stchat")) {
       const all = json(key, {});
       for (const [id, thread] of Object.entries(op.set || {})) {
-        if (!ctx.staff && !ownsPortal(id, ctx.applicant)) { rejected.push(key + ":" + id); continue; }
+        if (key === "kii_ams_stchat" && !ctx.staff) { rejected.push(key + ":" + id); continue; }
+        if (key === "kii_ams_chat" && !ctx.staff && !ownsPortal(id, ctx.applicant)) { rejected.push(key + ":" + id); continue; }
         const byId = new Map((all[id] || []).map(m => [m.id, m]));
         for (const m of Array.isArray(thread) ? thread : []) if (m && m.id && (ctx.staff || !byId.has(m.id))) byId.set(m.id, m);
         all[id] = [...byId.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -247,6 +272,11 @@ function applyOps(ctx, ops) {
       q.del.run(key); continue;
     }
     if (op.op === "set" && typeof op.value === "string") {
+      if (key === "kii_form_schema") { /* published question catalog — must keep its shape */
+        let v; try { v = JSON.parse(op.value); } catch { }
+        if (!Array.isArray(v) || !v.every(s => s && typeof s.id === "string" && typeof s.title === "string" && Array.isArray(s.fields))) { rejected.push(key); continue; }
+        store(key, v, who(ctx)); continue;
+      }
       if (!ctx.staff && ownsAppKey(key, ctx.applicant)) {
         /* a submitted application can only change through the revision flow, withdrawal or resubmission */
         const cur = json(key, null); let next = null; try { next = JSON.parse(op.value); } catch { }
@@ -309,6 +339,40 @@ async function api(req, res, url) {
   const ctx = context(req);
 
   if (route === "GET /api/state") return send(res, 200, statePayload(ctx, req));
+
+  /* live chat inbox: the signed-in user's threads plus their read cursors */
+  /* a page may state which signed-in identity it is ("staff:<id>" / "applicant:<email>"),
+     so one browser can hold an applicant and a staff session in different tabs */
+  const asIdentity = raw => { const as = String(raw || ""); return as === "staff:" + ctx.staff?.id || as === "applicant:" + ctx.applicant ? as : null; };
+
+  if (route === "GET /api/chat") {
+    const me = asIdentity(url.searchParams.get("as")) || who(ctx);
+    if (me === "anonymous") return send(res, 401, { error: "Sign in required." });
+    const data = {};
+    for (const k of ["kii_ams_chat", "kii_ams_stchat", "kii_ams_groups"]) {
+      const v = readable(ctx, k, raw(k));
+      if (v !== undefined) data[k] = JSON.parse(v);
+    }
+    if (ctx.staff) {
+      const id = ctx.staff.id;
+      const mine = new Set((data.kii_ams_groups || [])
+        .filter(g => (g.members || []).includes(id) || g.by === id).map(g => "cg:" + g.id));
+      data.kii_ams_stchat = Object.fromEntries(Object.entries(data.kii_ams_stchat || {})
+        .filter(([room]) => room.split(":").includes(id) || mine.has(room)));
+      data.kii_ams_groups = (data.kii_ams_groups || []).filter(g => (g.members || []).includes(id) || g.by === id);
+    } else { delete data.kii_ams_stchat; delete data.kii_ams_groups; }
+    return send(res, 200, { ok: true, t: now(), data, reads: (json("kii_chat_reads", {})[me] || {}) });
+  }
+  if (route === "POST /api/chat/read") {
+    const body = await readJson(req);
+    const me = asIdentity(body.as) || who(ctx);
+    if (me === "anonymous") return send(res, 401, { error: "Sign in required." });
+    const { room } = body;
+    const all = json("kii_chat_reads", {});
+    (all[me] = all[me] || {})[String(room || "")] = now();
+    store("kii_chat_reads", all, me);
+    return send(res, 200, { ok: true });
+  }
   if (route === "POST /api/state") {
     const body = await readJson(req);
     return send(res, 200, { ok: true, rejected: applyOps(ctx, body.ops) });
@@ -328,7 +392,7 @@ async function api(req, res, url) {
     const rec = Object.fromEntries(allowed.map(k => [k, String(user[k] ?? "").slice(0, 300)]));
     users.push({ ...rec, email, ...makePassword(password), createdAt: now() });
     store("kii_users", users, "applicant:" + email);
-    startSession(res, "applicant", email);
+    startSession(req, res, "applicant", email);
     return send(res, 200, { ok: true });
   }
   if (route === "POST /api/login") {
@@ -339,7 +403,7 @@ async function api(req, res, url) {
     if (!u || !checkPassword(u, password)) { recordFail(id); return send(res, 401, { error: "Invalid email or password." }); }
     q.lockDel.run(id);
     if (!u.passHash) { Object.assign(u, makePassword(password)); delete u.password; store("kii_users", users, "server"); }
-    startSession(res, "applicant", lc(u.email));
+    startSession(req, res, "applicant", lc(u.email));
     return send(res, 200, { ok: true });
   }
   if (route === "POST /api/staff-login") {
@@ -353,7 +417,7 @@ async function api(req, res, url) {
     if (!s.passHash) { Object.assign(s, makePassword(password)); delete s.password; }
     s.lastLogin = now(); store("kii_staff", staff, "server");
     store("kii_ams_audit", [{ date: now(), by: s.name, action: "Signed in", detail: s.email + (isLocal(req) ? "" : " from " + req.socket.remoteAddress) }, ...json("kii_ams_audit", [])].slice(0, CAPS.kii_ams_audit), "server");
-    startSession(res, "staff", s.id);
+    startSession(req, res, "staff", s.id);
     return send(res, 200, { ok: true, mustChangePassword: !!s.mustChangePassword });
   }
   if (route === "POST /api/logout") {

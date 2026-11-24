@@ -186,7 +186,8 @@ window.KIILocations = (() => {
     }
     cells.push(cell); return cells;
   }
-  const ready = fetch("js/world-cities.csv").then(response => {
+  let pending;
+  const load = () => pending ||= fetch("js/world-cities.csv").then(response => {
     if (!response.ok) throw Error("The city list could not be loaded. Refresh the page and try again.");
     return response.text();
   }).then(csv => {
@@ -207,8 +208,6 @@ window.KIILocations = (() => {
     iraqiCities.forEach(city => iraq.add(city));
     byCountry.set("Iraq", iraq);
   });
-  // Handle a failed request immediately; the form awaits and displays the same error.
-  ready.catch(() => {});
   const iraqMain = ["Baghdad", "Erbil", "Sulaimani", "Kirkuk", "Halabja", "Duhok", "Mosul", "Basra", "Najaf",
     "Karbala", "Hillah", "Nasiriyah", "Amarah", "Kut", "Diwaniyah", "Samawah", "Baqubah", "Ramadi", "Fallujah", "Tikrit"];
   const townRegions = ["Erbil", "Sulaimani", "Kirkuk", "Halabja", "Duhok"];
@@ -225,7 +224,8 @@ window.KIILocations = (() => {
     return list.length ? [...new Set(list)] : null;
   };
   return {
-    ready, normalize, universities, canonicalCity, iraqRegions, iraqMain, townRegions, mainCities, towns, governorateOf, institutions,
+    get ready() { return load(); },
+    normalize, universities, canonicalCity, iraqRegions, iraqMain, townRegions, mainCities, towns, governorateOf, institutions,
     countries: () => [...new Set([...COUNTRIES, ...byCountry.keys()])].sort((a, b) => a.localeCompare(b)),
     cities: country => [...(byCountry.get(country) || [])].sort((a, b) => a.localeCompare(b)),
     postal: (country, city) => country === "Iraq" ? postcodes[canonicalCity(country, city)] || "" : "",

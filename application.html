@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Application — KII Innovation Program</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
-<link rel="stylesheet" href="css/style.css?v=srv-39">
+<link rel="stylesheet" href="css/style.css?v=srv-46">
 </head>
 <body data-spa>
-<div class="app-shell">
+<div id="appLoading" class="page" role="status">Opening your application&hellip; <a href="dashboard.html">Back to my ideas</a></div>
+<div class="app-shell hidden">
 
   <aside class="sidebar">
     <div class="side-brand">
@@ -45,9 +46,11 @@
 
 <datalist id="countryList"></datalist>
 
-<script src="js/server-sync.js?v=srv-39"></script>
+<script src="js/server-sync.js?v=srv-45"></script>
 <script src="js/common.js?v=srv-39"></script>
-<script src="js/application-locations.js?v=srv-39"></script>
-<script src="js/application-merged.js?v=srv-39"></script>
+<script src="js/ams.js?v=srv-45"></script>
+<script src="js/chat-notify.js?v=srv-46"></script>
+<script src="js/application-locations.js?v=srv-43"></script>
+<script src="js/application-merged.js?v=srv-43" onerror="document.getElementById('appLoading').firstChild.textContent='The application could not load. Reload to try again. '"></script>
 </body>
 </html>

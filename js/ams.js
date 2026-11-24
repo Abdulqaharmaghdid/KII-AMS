@@ -534,6 +534,51 @@ function amsPostChat(appId, msg) {
   localStorage.setItem(CHAT_KEY, JSON.stringify(all));
 }
 
+/* ---------- chat read cursors + unread counts ---------- */
+/* kii_chat_reads is client-only (the authoritative copy lives on the server per user) */
+function amsChatReadMap(who) {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem("kii_chat_reads")) || {}; } catch { }
+  return who ? (all[who] || {}) : all; // one browser may hold both an applicant and a staff session
+}
+function amsMarkChatRead(who, room) { // local fallback used when the server is not running
+  const all = amsChatReadMap();
+  (all[who] = all[who] || {})[room] = new Date().toISOString();
+  localStorage.setItem("kii_chat_reads", JSON.stringify(all));
+  queueMicrotask(() => window.dispatchEvent(new CustomEvent("kii:chat")));
+}
+function markChatRead(room, who) { // server-aware wrapper used by the pages
+  (window.KIIServer?.markChatRead || (r => amsMarkChatRead(who, r)))(room);
+}
+/* staff: unread per room — "app:<id>" applicant threads + "dm:…"/"cg:…" team rooms */
+function amsChatUnreadStaff(staffId) {
+  const reads = amsChatReadMap("staff:" + staffId), perRoom = {};
+  let chat = {}, stc = {};
+  try { chat = JSON.parse(localStorage.getItem(CHAT_KEY)) || {}; } catch { }
+  try { stc = JSON.parse(localStorage.getItem(AMS.STCHAT_KEY)) || {}; } catch { }
+  for (const [appId, msgs] of Object.entries(chat)) {
+    const n = (msgs || []).filter(m => m.from === "applicant" && String(m.date) > (reads["app:" + appId] || "")).length;
+    if (n) perRoom["app:" + appId] = n;
+  }
+  const myGroups = new Set(amsGetGroups()
+    .filter(g => (g.members || []).includes(staffId) || g.by === staffId).map(g => "cg:" + g.id));
+  for (const [room, msgs] of Object.entries(stc)) {
+    if (!room.split(":").includes(staffId) && !myGroups.has(room)) continue;
+    const n = (msgs || []).filter(m => m.fromId !== staffId && String(m.date) > (reads[room] || "")).length;
+    if (n) perRoom[room] = n;
+  }
+  return perRoom;
+}
+/* applicant: unread per application thread (room key "app:<portalId>") */
+function amsChatUnreadApplicant(appIds, who) {
+  const reads = amsChatReadMap(who), per = {};
+  for (const id of appIds) {
+    const n = amsGetChat(id).filter(m => m.from !== "applicant" && String(m.date) > (reads["app:" + id] || "")).length;
+    if (n) per[id] = n;
+  }
+  return per;
+}
+
 /* ---------- message log (simulated email) ---------- */
 function amsGetMessages() {
   try { return JSON.parse(localStorage.getItem(AMS.MSG_KEY)) || []; } catch { return []; }

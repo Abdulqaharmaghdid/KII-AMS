@@ -1193,7 +1193,7 @@ async function collectCurrent() {
 async function renderSection(id) {
   currentId = id;
   app.currentSection = id;
-  KII.saveApplication(user.email, app);
+  if (!isLocked()) KII.saveApplication(user.email, app);
 
   const sec = SECTIONS[idx(id)];
   const d = app.data[id] || {};
@@ -1229,7 +1229,7 @@ $("#backBtn").addEventListener("click", async () => {
   try {
     const data = await collectCurrent();
     if (data) app.data[currentId] = data;
-    KII.saveApplication(user.email, app);
+    if (!isLocked()) KII.saveApplication(user.email, app);
     const i = idx(currentId);
     if (i > 0) renderSection(SECTIONS[i - 1].id);
   } catch (error) { showErr(error.message); }
@@ -1313,6 +1313,10 @@ $("#continueBtn").addEventListener("click", async () => {
 sideNav.addEventListener("click", async (e) => {
   try {
     const a = e.target.closest("a[data-id]");
+    if (isLocked()) {
+      if (a) { e.preventDefault(); renderSection(a.dataset.id); }
+      return;
+    }
     if (!a) {
       // plain links (e.g. Home): save current section before leaving
       const link = e.target.closest("a[href]");
