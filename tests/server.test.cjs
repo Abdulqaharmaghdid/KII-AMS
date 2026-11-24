@@ -73,11 +73,16 @@ const api = (p, opts = {}) => fetch(BASE + p, { ...opts, headers: { "X-KII": "1"
       { key: "kii_form_custom", op: "set", value: "{\"custom\":[]}" },
       { key: "kii_ams_clean_v1", op: "set", value: "" },
       { key: "kii_form_schema", op: "set", value: "garbage" },
+      { key: "kii_ams_messages", op: "items", upsert: [{ id: "m_fake", text: "forged message" }] },
+      { key: "kii_ams_notifs", op: "items", upsert: [{ id: "n_fake", staffId: "st_nobody", text: "forged alert" }] },
       { key: "kii_staff", op: "items", upsert: [{ id: "st_evil", email: "evil@x.org", role: "master_admin", active: true, perms: ["manage_staff"] }] }] }) }).then(r => r.json()));
-    check(rej.rejected.length === 6, "B's attempts to change A's data, settings, form, cleanup flag or staff are rejected");
+    check(rej.rejected.length === 8, "B's attempts to change A's data, settings, form, flags, logs or staff are rejected");
     check((await B.evaluate(() => fetch("/api/state", { method: "POST", headers: { "X-KII": "1", "Content-Type": "application/json" }, body: JSON.stringify({ ops: [
       { key: "kii_form_schema", op: "set", value: "[{\"id\":\"s1\",\"title\":\"T\",\"fields\":[]}]" }] }) }).then(r => r.json()))).rejected.length === 0,
       "well-formed form schema writes still accepted");
+    check((await B.evaluate(() => fetch("/api/state", { method: "POST", headers: { "X-KII": "1", "Content-Type": "application/json" }, body: JSON.stringify({ ops: [
+      { key: "kii_ams_notifs", op: "items", upsert: [{ id: "n_real", staffId: amsGetStaff()[0].id, text: "legit", date: "x" }] }] }) }).then(r => r.json()))).rejected.length === 0,
+      "applicant notifications to a real staff member are accepted");
 
     /* ---- staff signs in through the real staff page ---- */
     const S = await pageOf(ctxS);
@@ -85,6 +90,12 @@ const api = (p, opts = {}) => fetch(BASE + p, { ...opts, headers: { "X-KII": "1"
     await S.fill("#staffEmail", "admin@kii.org"); await S.fill("#staffPassword", "admin123");
     await Promise.all([S.waitForURL(/admin\.html/), S.click("#staffLoginForm button[type=submit]")]);
     await S.waitForSelector("#amsNav a");
+    /* the admin must replace the temporary password before anything else writes */
+    await S.waitForSelector("#pwForm [name=pw]");
+    await S.fill("#pwForm [name=pw]", "StaffTest2468");
+    await S.fill("#pwForm [name=pw2]", "StaffTest2468");
+    await S.locator("#pwForm").evaluate(f => f.requestSubmit());
+    check(!await S.evaluate(() => amsCurrentStaff().mustChangePassword), "temporary password replaced: " + errors.join("; "));
     check(await S.evaluate(() => amsGetApplicants().some(a => a.applicantEmail === "aram.test@gmail.com")), "staff AMS sees A's application from another browser");
     check(await S.evaluate(() => KII.getFile("aram.test@gmail.com/idea1/merged/cv").then(f => f && f.text())) === "hello from A", "staff opens A's uploaded file");
 
@@ -104,24 +115,44 @@ const api = (p, opts = {}) => fetch(BASE + p, { ...opts, headers: { "X-KII": "1"
     check(await S.evaluate(() => { const a = amsGetApplicants().find(x => x.applicantEmail === "aram.test@gmail.com"); return a.stage === "Final Decision" && a.evaluations.length === 1; }), "applicant sync never overwrites staff-only fields");
 
     /* server-side permission guards: a view-only role cannot mutate records,
-       while a role with data permissions still can */
+       an evaluate-only role can only touch evaluation fields, and a temporary
+       password blocks every write except changing it */
     await S.evaluate(() => {
       amsAddStaff({ id: "st_focal", name: "Focal", email: "focal@kii.org", ...amsPwFields("Focal12345"), mustChangePassword: false, role: "focal_point", title: "Focal", active: true, perms: ["view_applicants"] });
       amsAddStaff({ id: "st_eval2", name: "Eval", email: "eval2@kii.org", ...amsPwFields("Eval12345"), mustChangePassword: false, role: "evaluator", title: "Evaluator", active: true, perms: ["view_applicants", "evaluate"] });
+      amsAddStaff({ id: "st_temp", name: "Temp", email: "temp@kii.org", ...amsPwFields("Temp12345"), mustChangePassword: true, role: "evaluator", title: "Evaluator", active: true, perms: ["view_applicants", "evaluate"] });
     });
     const ctxR = await browser.newContext();
     const loginR = (email, password) => ctxR.request.post(BASE + "/api/staff-login", { headers: { "X-KII": "1" }, data: { email, password } });
+    const aramId = "portal:aram.test@gmail.com::idea1";
     check((await loginR("focal@kii.org", "Focal12345")).ok(), "view-only staff signs in");
     const focalRej = await ctxR.request.post(BASE + "/api/state", { headers: { "X-KII": "1" }, data: { ops: [
-      { key: "kii_ams_applicants", op: "items", upsert: [{ id: "portal:aram.test@gmail.com::idea1", stage: "Launch & Completion" }] },
+      { key: "kii_ams_applicants", op: "items", upsert: [{ id: aramId, stage: "Launch & Completion" }] },
       { key: "kii_users", op: "items", upsert: [{ email: emailA, firstName: "Hacked" }] },
       { key: "kii_ams_clean_v1", op: "set", value: "" }] } }).then(r => r.json());
     check(focalRej.rejected.length === 3, "view-only staff cannot edit records, users or the cleanup flag");
     check((await loginR("eval2@kii.org", "Eval12345")).ok(), "evaluator signs in");
     const evalRes = await ctxR.request.post(BASE + "/api/state", { headers: { "X-KII": "1" }, data: { ops: [
-      { key: "kii_ams_applicants", op: "items", upsert: [{ id: "portal:tmp@x::t1", applicantEmail: "tmp@x", stage: "Screening", workflow: "A" }] },
-      { key: "kii_ams_applicants", op: "items", remove: ["portal:tmp@x::t1"] }] } }).then(r => r.json());
-    check(evalRes.rejected.length === 0, "staff with data permissions can still write applicant records");
+      { key: "kii_ams_applicants", op: "items", upsert: [{ id: aramId, stage: "Launch & Completion",
+        evaluations: [{ id: "e9", staffId: "st_eval2", status: "Completed", total: 70 }] }] },
+      { key: "kii_ams_applicants", op: "items", remove: [aramId] }] } }).then(r => r.json());
+    check(evalRes.rejected.length === 1 && evalRes.rejected[0].includes(aramId),
+      "evaluator can submit an evaluation but cannot delete the record");
+    const stateR = await ctxR.request.get(BASE + "/api/state").then(r => r.json());
+    const recR = (JSON.parse(stateR.data.kii_ams_applicants || "[]")).find(a => a.id === aramId);
+    check(recR.stage === "Final Decision" && (recR.evaluations || []).some(e => e.id === "e9"),
+      "evaluator's write added the evaluation but could not move the stage");
+
+    check((await loginR("temp@kii.org", "Temp12345")).ok(), "temporary-password staff signs in");
+    const tempRej = await ctxR.request.post(BASE + "/api/state", { headers: { "X-KII": "1" }, data: { ops: [
+      { key: "kii_ams_applicants", op: "items", upsert: [{ id: aramId, evaluations: [] }] },
+      { key: "kii_staff", op: "items", upsert: [{ id: "st_temp", passHash: "x$1$hash", passSalt: "s", mustChangePassword: false }] }] } }).then(r => r.json());
+    check(tempRej.rejected.length === 1 && tempRej.rejected[0].includes("kii_ams_applicants"),
+      "while mustChangePassword is set, only the password change is accepted");
+    const tempOk = await ctxR.request.post(BASE + "/api/state", { headers: { "X-KII": "1" }, data: { ops: [
+      { key: "kii_ams_applicants", op: "items", upsert: [{ id: aramId,
+        evaluations: [{ id: "e10", staffId: "st_temp", status: "Completed" }] }] }] } }).then(r => r.json());
+    check(tempOk.rejected.length === 0, "writes work again once the temporary password is replaced");
     await ctxR.close();
 
     /* chat in both directions */
@@ -129,12 +160,6 @@ const api = (p, opts = {}) => fetch(BASE + p, { ...opts, headers: { "X-KII": "1"
     await S.evaluate(() => { const id = amsGetApplicants().find(x => x.applicantEmail === "aram.test@gmail.com").id; amsPostChat(id, { from: "staff", name: "Admin", text: "Hello Aram" }); });
     await A.reload();
     check(await A.evaluate(() => amsGetChat(amsGetApplicants()[0].id).map(m => m.text).join("|")) === "Hello team|Hello Aram", "chat messages from both sides are kept");
-
-
-    await S.fill("#pwForm [name=pw]", "StaffTest2468");
-    await S.fill("#pwForm [name=pw2]", "StaffTest2468");
-    await S.locator("#pwForm").evaluate(f => f.requestSubmit());
-    check(!await S.evaluate(() => amsCurrentStaff().mustChangePassword), "temporary password replaced: " + errors.join("; "));
 
     /* live alerts: applicant sends → staff badge; staff replies → applicant toast, no reloads */
     await A.evaluate(async () => {

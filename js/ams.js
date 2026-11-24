@@ -670,7 +670,6 @@ function amsWorkflow(app) { return app?.workflow === "B" ? "B" : "A"; }
 function amsWfLabel(app) { return amsWorkflow(app) === "B" ? WF_B_NAME : WF_A_NAME; }
 function amsWfStages(app) { return amsWorkflow(app) === "B" ? WF_B_STAGES : WF_A_STAGES; }
 function amsWfStates(app) { return amsWorkflow(app) === "B" ? WF_B_STATES : WF_A_STATES; }
-function amsWfOutcomes(app) { return amsWorkflow(app) === "B" ? WF_B_OUTCOMES : WF_A_OUTCOMES; }
 function amsIsTerminal(app) { return TERMINAL_OUTCOMES.includes(app?.outcome); }
 function amsNextStage(app) {
   const s = amsWfStages(app), i = s.indexOf(app.stage);

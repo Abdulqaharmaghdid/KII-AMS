@@ -177,6 +177,7 @@ function canSet(ctx, key) {
   if (key === "kii_form_schema") return true; /* shape-validated in applyOps; self-healing catalog */
   if (key === "kii_ams_seeded_v1" || key === "kii_ams_clean_v1") return can(ctx.staff, "manage_staff");
   if (key === "kii_ams_settings" || key === "kii_invite") return can(ctx.staff, "manage_staff");
+  if (key === "kii_ams_groups") return staffCanWriteData(ctx.staff);
   if (key === "kii_form_custom") return can(ctx.staff, "manage_form");
   if (ctx.staff) return key.startsWith("kii_");
   return ownsAppKey(key, ctx.applicant) || lc(key) === "kii_selected_" + ctx.applicant;
@@ -187,6 +188,10 @@ function canSet(ctx, key) {
 const STAFF_DATA_PERMS = ["edit_applicants", "evaluate", "manage_tasks", "make_decisions",
   "manage_meetings", "manage_financials", "manage_procurement", "manage_documents", "manage_staff"];
 const staffCanWriteData = st => STAFF_DATA_PERMS.some(p => can(st, p));
+/* staff whose ONLY write permission is "evaluate" (external experts) may touch nothing
+   on the record except their evaluation and its activity entries */
+const EVAL_FIELDS = new Set(["evaluations", "activities", "lastActivity"]);
+const evalOnly = st => can(st, "evaluate") && !STAFF_DATA_PERMS.filter(p => p !== "evaluate").some(p => can(st, p));
 
 /* item-level merge so two people editing different records never overwrite each other */
 function applyItems(ctx, op, rejected) {
@@ -198,7 +203,10 @@ function applyItems(ctx, op, rejected) {
     let next = { ...item };
     if (key === "kii_users" || key === "kii_staff") for (const f of SECRET) if (!(f in item) && cur && f in cur) next[f] = cur[f];
     if (st) {
-      if (key === "kii_ams_applicants" && !staffCanWriteData(st)) { rejected.push(key + ":" + idOf(item)); continue; }
+      if (key === "kii_ams_applicants") {
+        if (!staffCanWriteData(st) || (!cur && evalOnly(st))) { rejected.push(key + ":" + idOf(item)); continue; }
+        if (cur && evalOnly(st)) { next = { ...cur }; for (const f of EVAL_FIELDS) if (f in item) next[f] = item[f]; }
+      }
       if (key === "kii_users" && !can(st, "manage_staff")) { rejected.push(key + ":" + idOf(item)); continue; }
       if (key === "kii_ams_prs" && !can(st, "manage_procurement") && cur && cur.requester?.id !== st.id) { rejected.push(key + ":" + idOf(item)); continue; }
       if (key === "kii_ams_itasks") {
@@ -219,7 +227,10 @@ function applyItems(ctx, op, rejected) {
       let ok = false;
       if (key === "kii_users") ok = idOf(item) === e && !!cur;
       else if (key === "kii_ams_applicants") ok = ownsPortal(item.id, e);
-      else if (key === "kii_ams_notifs" || key === "kii_ams_messages") ok = !cur;
+      /* applicants may only raise a notification addressed to a real staff member;
+         the staff message log is written by staff only */
+      else if (key === "kii_ams_notifs") ok = !cur && typeof item.staffId === "string" &&
+        json("kii_staff", []).some(s => s.id === item.staffId);
       if (!ok) { rejected.push(key + ":" + idOf(item)); continue; }
       if (key === "kii_users") { next = { ...cur, ...omit(item, SECRET) }; }
       if (key === "kii_ams_applicants") {
@@ -233,7 +244,7 @@ function applyItems(ctx, op, rejected) {
     const i = list.findIndex(x => idOf(x) === lc(id)); if (i < 0) continue;
     const cur = list[i];
     const ok = st ? !(key === "kii_staff" && !can(st, "manage_staff")) && !(key === "kii_ams_itasks" && cur.byId !== st.id && !can(st, "manage_tasks"))
-      && !(key === "kii_ams_applicants" && !staffCanWriteData(st)) && !(key === "kii_users" && !can(st, "manage_staff"))
+      && !(key === "kii_ams_applicants" && (!staffCanWriteData(st) || evalOnly(st))) && !(key === "kii_users" && !can(st, "manage_staff"))
       && !(key === "kii_ams_prs" && !can(st, "manage_procurement") && cur.requester?.id !== st.id)
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);
@@ -375,6 +386,14 @@ async function api(req, res, url) {
   }
   if (route === "POST /api/state") {
     const body = await readJson(req);
+    /* a staff member on a temporary password may only change it — nothing else writes */
+    if (ctx.staff?.mustChangePassword) {
+      const allowed = [], denied = [];
+      for (const o of Array.isArray(body.ops) ? body.ops : [])
+        (o?.key === "kii_staff" && o.op === "items" && !(o.remove || []).length &&
+          (o.upsert || []).every(u => u && u.id === ctx.staff.id) ? allowed : denied).push(o);
+      return send(res, 200, { ok: true, rejected: [...denied.map(o => String(o?.key || "?")), ...applyOps(ctx, allowed)] });
+    }
     return send(res, 200, { ok: true, rejected: applyOps(ctx, body.ops) });
   }
   if (route === "POST /api/signup") {
@@ -464,11 +483,22 @@ async function api(req, res, url) {
       const importing = !ctx.staff && !ctx.applicant && isLocal(req) && !rec && referencedBy(Object.fromEntries(q.all.all().map(r => [r.key, r.value])), id);
       if (!ctx.staff && !ctx.applicant && !importing) return send(res, 401, { error: "Please sign in." });
       if (rec && !ctx.staff && rec.owner !== ctx.applicant) return send(res, 403, { error: "Not allowed." });
-      const body = await readBody(req, 250 * 1024 * 1024), disk = diskName(id);
-      fs.writeFileSync(path.join(FILES, disk), body);
+      if (ctx.staff?.mustChangePassword) return send(res, 403, { error: "Please change your temporary password first." });
+      /* stream straight to disk — large uploads never sit in memory */
+      const MAX_FILE = 250 * 1024 * 1024, disk = diskName(id), dest = path.join(FILES, disk);
+      const size = await new Promise(resolve => {
+        const ws = fs.createWriteStream(dest); let n = 0, done = false;
+        const finish = v => { if (!done) { done = true; resolve(v); } };
+        req.on("data", c => { n += c.length; if (n > MAX_FILE) { req.unpipe(ws); ws.destroy(); req.resume(); finish(-1); } });
+        req.on("error", () => { ws.destroy(); finish(-1); });
+        ws.on("error", () => finish(-1));
+        ws.on("finish", () => finish(n));
+        req.pipe(ws);
+      });
+      if (size < 0) { fs.rmSync(dest, { force: true }); return send(res, 413, { error: "File too large." }); }
       const owner = ctx.applicant || (ctx.staff ? "staff:" + ctx.staff.id : (id.includes("@") ? lc(id.split("/")[0]) : "import"));
       q.filePut.run(id, owner, decodeURIComponent(String(req.headers["x-file-name"] || "file")).slice(0, 255),
-        String(req.headers["content-type"] || "application/octet-stream").slice(0, 120), body.length, disk, now());
+        String(req.headers["content-type"] || "application/octet-stream").slice(0, 120), size, disk, now());
       return send(res, 200, { ok: true });
     }
     if (req.method === "DELETE") {
