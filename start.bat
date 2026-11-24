@@ -6,8 +6,8 @@ echo   KII Application Management System
 echo   (local server - shared database in .\data)
 echo  ============================================
 echo.
-echo   Applicant portal:   http://localhost:8090/index.html
-echo   Staff portal:       http://localhost:8090/admin-login.html
+echo   Applicant portal:   http://localhost:8091/index.html
+echo   Staff portal:       http://localhost:8091/admin-login.html
 echo   Other devices on your Wi-Fi/network: use the "On your network" address below.
 echo.
 echo   Keep this window open while using the system. Press Ctrl+C to stop.
@@ -22,7 +22,8 @@ if errorlevel 1 (
 )
 
 REM open the applicant portal in the browser once the server is ready
-start "" powershell -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://localhost:8090/index.html'"
+start "" powershell -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://localhost:8091/index.html'"
 
+set PORT=8091
 node server\server.cjs
 pause
