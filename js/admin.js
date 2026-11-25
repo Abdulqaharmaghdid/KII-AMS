@@ -608,7 +608,7 @@ function viewApplicants(el) {
       ${apps.map(a => {
         const nextTask = (a.tasks || []).filter(t => t.status !== "Completed").sort((x, y) => new Date(x.due) - new Date(y.due))[0];
         return `<tr class="clickable" data-go="?v=applicant&id=${encodeURIComponent(a.id)}">
-        <td><b>${escA(a.name)}</b><div class="sub2">${blindReview() ? "" : escA(a.applicantName || "")}${portalFlag(a)}</div></td>
+        <td class="c-name"><b>${escA(a.name)}</b><div class="sub2">${blindReview() ? "" : escA(a.applicantName || "")}${portalFlag(a)}</div></td>
         <td><span class="scope-badge ${a.inScope ? "scope-in" : "scope-out"}">${a.inScope ? "In scope" : "Out of scope"}</span></td>
         <td>${escA(a.sector || "—")}</td>
         <td><span class="chip chip-stage" style="border-left:3px solid ${STAGE_COLORS[a.stage] || "#94a3b8"}">${amsWorkflow(a)} · ${escA(a.stage)}</span></td>
@@ -699,7 +699,7 @@ function viewApplicant(el) {
           <div class="m">${IC.users}<span>Assigned To<b id="assignedLabel">${escA(a.assignedToName || "Unassigned")}</b></span></div>
         </div>
       </div>
-      <div style="margin-left:auto;display:flex;flex-direction:column;gap:8px;align-items:flex-end">
+      <div class="actions">
         ${can("view_reports") ? `<a class="abtn ghost sm" href="?v=reportdoc&type=applicant&id=${encodeURIComponent(a.id)}" target="_blank">${IC.report} Full Report</a>` : ""}
         ${canDecide && next ? `<button class="abtn sm" id="advanceBtn">Advance to “${escA(next)}”</button>` : ""}
         ${canDecide && needsB ? `<button class="abtn sm" id="toBBtn">Start Workflow B — Support Planning</button>` : ""}
@@ -712,7 +712,6 @@ function viewApplicant(el) {
           ${staffNames().map(n => `<option ${n === a.assignedToName ? "selected" : ""}>${escA(n)}</option>`).join("")}
         </select>` : ""}
       </div>
-      ${a.tagline ? `<div class="quote">“${escA(a.tagline)}”</div>` : ""}
     </div>
     <div class="ams-tabs">${tabs}</div>
     ${tab === "overview" ? workflowStepper(a) : ""}
