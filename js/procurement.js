@@ -13,13 +13,15 @@ const PRX = {
     quotes: ["Collecting quotations", "chip-prog"], pr_sign: ["Awaiting PR signatures", "chip-pending"],
     po_prep: ["PO in preparation", "chip-prog"], po_sign: ["Awaiting PO signatures", "chip-pending"],
     purchase: ["Approved — purchasing", "chip-approved"], delivered: ["Delivered — awaiting reception", "chip-open"],
+    hold: ["On hold — approved, not released", "chip-overdue"], merged: ["Merged into a shared PO", "chip-stage"],
     completed: ["Completed", "chip-done"], rejected: ["Rejected", "chip-rejected"], cancelled: ["Cancelled", "chip-inactive"],
   },
+  HOLD_REASONS: ["Budget not yet released", "Waiting for management decision", "Policy / political reason", "Supplier not responding", "Price under renegotiation", "Other"],
   SIGNERS: { admin_manager: "Administration & Application Manager", finance_manager: "Finance Manager", ceo: "CEO", supplier: "Supplier" },
   CHAIN_PR: ["admin_manager", "finance_manager", "ceo"],
   CHAIN_PO: ["admin_manager", "finance_manager", "ceo", "supplier"],
   STEPS: ["Request", "Review", "Quotations", "Approval", "Purchase & Delivery", "Reception"],
-  STEP_OF: { review: 1, returned: 1, quotes: 2, pr_sign: 3, po_prep: 3, po_sign: 3, purchase: 4, delivered: 5, completed: 6 },
+  STEP_OF: { review: 1, returned: 1, quotes: 2, pr_sign: 3, po_prep: 3, po_sign: 3, purchase: 4, delivered: 5, completed: 6, merged: 4 },
   TERMS: "1. Goods/services must match the specification of the accepted quotation.\n2. Delivery to the ship-to address by the expected delivery date.\n3. Payment is made after delivery, inspection and acceptance by KII.\n4. KII may reject items that are damaged, incomplete or not as specified.",
 };
 
@@ -31,26 +33,55 @@ const prChip = pr => { const s = PRX.STATUS[pr.status] || [pr.status, "chip-stag
 const prIsProc = () => can("manage_procurement");
 const prIsRequester = pr => pr.requester?.id === staff.id;
 const prEstTotal = pr => (pr.items || []).reduce((s, i) => s + prNum(i.qty) * prNum(i.unitCost), 0);
-const prAccepted = pr => (pr.quotes || []).find(q => q.status === "Accepted") || null;
-const prQuoteTotal = q => (q.lines || []).reduce((s, l) => s + prNum(l.qty) * prNum(l.unitPrice) + prNum(l.fee) - prNum(l.discount), 0);
+const prAcceptedAll = pr => (pr.quotes || []).filter(q => q.status === "Accepted");
+const prAccepted = pr => prAcceptedAll(pr)[0] || null;
+/* a quote's covered lines: `covers` = item indexes we actually buy from it (subset of what it offered) */
+const prQLines = q => (q.lines || []).filter(l => !q.covers || q.covers.includes(l.itemIdx));
+const prQuoteTotal = q => prQLines(q).reduce((s, l) => s + prNum(l.qty) * prNum(l.unitPrice) + prNum(l.fee) - prNum(l.discount), 0);
 const prNeedsPo = (total, cur) => total > (PRX.LIMIT[cur] ?? PRX.LIMIT.USD);
 const prLimitText = cur => prMoney(PRX.LIMIT[cur] ?? PRX.LIMIT.USD, cur);
 const prSummary = pr => (pr.items || []).map(i => i.desc).filter(Boolean).join(", ") || "—";
 const prTypeLabel = pr => pr.type === "Other" && pr.typeOther ? `Other — ${pr.typeOther}` : pr.type;
 const prProject = pr => pr.appId ? (pr.projectName || "Applicant project") : `Internal — ${pr.department || "KII"}`;
+/* which PR items are already covered by an accepted quotation */
+const prCoveredSet = pr => { const m = new Set(); prAcceptedAll(pr).forEach(q => (q.covers || []).forEach(i => m.add(i))); return m; };
+const prUncovered = pr => (pr.items || []).map((_, i) => i).filter(i => !prCoveredSet(pr).has(i));
+/* PO list — normalizes the legacy single-PO shape */
+const prPos = pr => { if (!pr.pos && pr.po) { pr.pos = [pr.po]; delete pr.po; } return pr.pos || (pr.pos = []); };
+const prPoSigned = po => PRX.CHAIN_PO.every(r => po.sigs?.[r]);
+const prAllPoSigned = pr => prPos(pr).length > 0 && prPos(pr).every(prPoSigned);
+const prPendingPo = pr => prPos(pr).find(p => !prPoSigned(p)) || null;
+const prHoldable = pr => ["purchase", "delivered"].includes(pr.status);
+const prEffStatus = pr => pr.status === "hold" ? (pr.hold?.prev || "purchase") : pr.status;
 
-/* final purchase lines: the accepted quotation when there is one, otherwise the requester's estimate */
+/* final purchase lines: the accepted quotation covering each item, or the requester's estimate for uncovered items */
 function prLines(pr) {
-  const q = prAccepted(pr);
-  if (q) return q.lines.map(l => ({ desc: l.desc, spec: l.spec || "", uom: l.uom, qty: prNum(l.qty), unitPrice: prNum(l.unitPrice), note: l.note || "" }));
-  return (pr.items || []).map(i => ({ desc: i.desc, spec: "", uom: i.uom, qty: prNum(i.qty), unitPrice: prNum(i.unitCost), note: i.note || "" }));
+  if (pr.mergedLines?.length) return pr.mergedLines;
+  const acc = prAcceptedAll(pr), cov = prCoveredSet(pr), out = [];
+  (pr.items || []).forEach((it, i) => {
+    if (cov.has(i)) {
+      const q = acc.find(x => (x.covers || []).includes(i));
+      const l = (q ? prQLines(q) : []).find(x => x.itemIdx === i);
+      if (l) { out.push({ ...l, supplier: q.supplier, quoteId: q.id }); return; }
+    }
+    out.push({ desc: it.desc, spec: "", uom: it.uom, qty: prNum(it.qty), unitPrice: prNum(it.unitCost), note: it.note || "", itemIdx: i });
+  });
+  return out;
 }
-function prPoTotals(pr) {
-  const sub = prLines(pr).reduce((s, l) => s + l.qty * l.unitPrice, 0), po = pr.po || {};
+function prPoTotals(pr, po) {
+  po = po || prPos(pr)[0] || {};
+  const sub = (po.lines || []).reduce((s, l) => s + prNum(l.qty) * prNum(l.unitPrice), 0);
   const tax = prNum(po.tax), fee = prNum(po.deliveryFee), disc = prNum(po.discount);
   return { sub, tax, fee, disc, total: sub + tax + fee - disc };
 }
-const prTotal = pr => pr.po ? prPoTotals(pr).total : prAccepted(pr) ? prQuoteTotal(prAccepted(pr)) : prEstTotal(pr);
+const prTotal = pr => {
+  const acc = prAcceptedAll(pr), pos = prPos(pr);
+  if (!acc.length && !pos.length) return prEstTotal(pr);
+  const poT = pos.reduce((s, p) => s + prPoTotals(pr, p).total, 0);
+  const qT = acc.filter(q => !pos.some(p => p.quoteId === q.id)).reduce((s, q) => s + prQuoteTotal(q), 0);
+  const est = prUncovered(pr).reduce((s, i) => s + prNum(pr.items[i].qty) * prNum(pr.items[i].unitCost), 0);
+  return poT + qT + est;
+};
 
 function prCanSee(pr) {
   return prIsRequester(pr) || prIsProc() || can("view_financials") ||
@@ -58,14 +89,15 @@ function prCanSee(pr) {
 }
 function prNextSigner(pr) {
   if (pr.status === "pr_sign") return PRX.CHAIN_PR.find(r => !pr.sigs?.[r]) || null;
-  if (pr.status === "po_sign") return PRX.CHAIN_PO.find(r => !pr.po?.sigs?.[r]) || null;
+  if (pr.status === "po_sign") { const po = prPendingPo(pr); return po ? PRX.CHAIN_PO.find(r => !po.sigs?.[r]) || null : null; }
   return null;
 }
 const prCanSignAs = role => role === "supplier" ? prIsProc() : staff.role === role || staff.role === "master_admin";
 /* does this request wait for the signed-in person? */
 function prMine(pr) {
   switch (pr.status) {
-    case "review": case "quotes": case "po_prep": case "purchase": return prIsProc();
+    case "review": case "quotes": case "po_prep": case "purchase": case "hold": return prIsProc();
+    case "merged": { const par = pr.mergedInto && amsGetPr(pr.mergedInto.prId); return prIsProc() && !!par && prAllPoSigned(par); }
     case "returned": case "delivered": return prIsRequester(pr);
     case "pr_sign": case "po_sign": { const r = prNextSigner(pr); return !!r && prCanSignAs(r); }
     default: return false;
@@ -82,11 +114,17 @@ function prWaiting(pr) {
     po_sign: r === "supplier" ? "Procurement Coordinator — record the supplier's signature" : `${PRX.SIGNERS[r] || ""} — signature on the PO`,
     purchase: "Procurement Coordinator — purchase and hand over to the requester",
     delivered: `${pr.requester?.name} — Reception & Control form`,
+    hold: `On hold — ${pr.hold?.reason || "no reason recorded"}`,
+    merged: `Shared Purchase Order ${pr.mergedInto?.poNo || ""} — awaiting signatures`,
   }[pr.status] || "";
 }
 function prNextNo(prefix, pick) {
-  const y = new Date().getFullYear(), re = new RegExp(`^KII-${prefix}-${y}-(\\d+)`);
-  const max = amsGetPrs().reduce((m, p) => { const x = String(pick(p) || "").match(re); return x ? Math.max(m, +x[1]) : m; }, 0);
+  const y = new Date().getFullYear(), re = new RegExp(`KII-${prefix}-${y}-(\\d+)`, "g");
+  const max = amsGetPrs().reduce((m, p) => {
+    let x; const s = String(pick(p) || "");
+    while ((x = re.exec(s))) m = Math.max(m, +x[1]);
+    return m;
+  }, 0);
   return `KII-${prefix}-${y}-${String(max + 1).padStart(4, "0")}`;
 }
 const prLink = pr => `admin.html?v=pr&id=${encodeURIComponent(pr.id)}`;
@@ -116,9 +154,10 @@ function prMirror(pr, activity) {
   if (!pr.appId) return;
   const apps = amsGetApplicants(), a = apps.find(x => x.id === pr.appId);
   if (!a) return;
-  const status = { purchase: "Approved", delivered: "Approved", completed: "Paid", rejected: "Rejected", cancelled: "Rejected" }[pr.status] || "Pending";
-  const ceo = pr.po?.sigs?.ceo || pr.sigs?.ceo;
-  const row = { id: pr.no, v2: pr.id, poId: pr.po?.no || "", title: prSummary(pr), vendor: prAccepted(pr)?.supplier || "",
+  const status = { purchase: "Approved", delivered: "Approved", hold: "Approved", merged: "Pending", completed: "Paid", rejected: "Rejected", cancelled: "Rejected" }[pr.status] || "Pending";
+  const pos = prPos(pr);
+  const ceo = pos[0]?.sigs?.ceo || pr.sigs?.ceo;
+  const row = { id: pr.no, v2: pr.id, poId: pos.map(p => p.no).join(", "), title: prSummary(pr), vendor: prAcceptedAll(pr).map(q => q.supplier).filter(Boolean).join(", "),
     category: prTypeLabel(pr), description: pr.note || "", amount: prTotal(pr), currency: pr.currency, status, date: pr.createdAt,
     requestedBy: pr.requester?.name || "", approvedBy: ceo?.name || "", approvedAt: ceo?.at || "",
     paidAt: pr.receipt?.at || "", paidBy: pr.receipt ? pr.delivery?.by || "" : "" };
@@ -155,7 +194,7 @@ function viewProcurement(el) {
   };
   const f = sets[P.get("f")] ? P.get("f") : sets.action.length ? "action" : "all";
   const labels = { action: "Needs my action", mine: "My requests", open: "In progress", done: "Closed", all: "All" };
-  const committed = all.filter(p => ["purchase", "delivered"].includes(p.status));
+  const committed = all.filter(p => ["purchase", "delivered", "hold"].includes(p.status));
   const sumBy = list => Object.entries(list.reduce((m, p) => (m[p.currency] = (m[p.currency] || 0) + prTotal(p), m), {}))
     .map(([c, n]) => prMoney(n, c)).join(" + ") || "0";
   const legacy = (prIsProc() || can("view_financials")) ? amsGetApplicants().flatMap(a => (a.procurement || []).filter(p => !p.v2)
@@ -181,7 +220,7 @@ function viewProcurement(el) {
         <th>PR #</th><th>Requester</th><th>Applicant / Project</th><th>Type</th><th>Items</th><th>Total</th><th>Stage</th><th>Waiting for</th><th>Date</th>
       </tr></thead><tbody>
       ${sets[f].map(p => `<tr class="clickable" data-go="?v=pr&id=${encodeURIComponent(p.id)}">
-        <td><b>${escA(p.no)}</b>${p.po?.no ? `<div class="sub2">${escA(p.po.no)}</div>` : ""}</td>
+        <td><b>${escA(p.no)}</b>${prPos(p).length ? `<div class="sub2">${escA(prPos(p).map(x => x.no).join(", "))}</div>` : ""}${p.status === "hold" ? `<div class="sub2" title="${escA(p.hold?.reason || "")}">⏸ ${escA((p.hold?.reason || "").slice(0, 40))}</div>` : ""}</td>
         <td>${escA(p.requester?.name || "—")}<div class="sub2">${escA(p.department || "")}</div></td>
         <td>${escA(prProject(p))}</td><td>${escA(prTypeLabel(p))}</td>
         <td class="pr-ellip" title="${escA(prSummary(p))}">${escA(prSummary(p))}</td>
@@ -255,6 +294,8 @@ function prRenderForm(el, pr) {
         </div>
       </div>
       <div class="ams-card"><h3>3 · Request Detail</h3>
+        <div class="inline-form pr-plain" style="margin-bottom:10px"><label>Purpose of the request *</label>
+          <input name="purpose" required maxlength="300" value="${escA(pr?.purpose || "")}" placeholder="Why are these items needed — e.g. equipping the new lab, field visit supplies"></div>
         <div class="pr-cur"><label>Currency</label>
           <select name="currency"><option ${pr?.currency === "IQD" ? "" : "selected"}>USD</option><option ${pr?.currency === "IQD" ? "selected" : ""}>IQD</option></select>
           <span class="sub2" id="prCurNote"></span></div>
@@ -340,7 +381,7 @@ function prRenderForm(el, pr) {
       department: form.department.value.trim(),
       contact: { name: form.contactName.value.trim(), phone: form.contactPhone.value.trim(), email: form.contactEmail.value.trim() },
       type: form.type.value, typeOther: form.type.value === "Other" ? form.typeOther.value.trim() : "",
-      currency: form.currency.value, items: list, note: form.note.value.trim(),
+      currency: form.currency.value, purpose: form.purpose.value.trim(), items: list, note: form.note.value.trim(),
       sigs: { requester: prSign() },
     };
     prSave(next, pr ? "Request revised and resubmitted" : "Purchase request submitted and signed by the requester",
@@ -361,8 +402,8 @@ function prSigBoxes(list) {
   </div>`).join("")}</div>`;
 }
 const prPrSigList = pr => [["Requester", pr.sigs?.requester],
-  ...PRX.CHAIN_PR.map(r => [PRX.SIGNERS[r], pr.sigs?.[r] || pr.po?.sigs?.[r], pr.needsPo ? "Signs the Purchase Order" : "Not signed yet"])];
-const prPoSigList = pr => PRX.CHAIN_PO.map(r => [PRX.SIGNERS[r], pr.po?.sigs?.[r]]);
+  ...PRX.CHAIN_PR.map(r => [PRX.SIGNERS[r], pr.sigs?.[r] || prPos(pr)[0]?.sigs?.[r], pr.needsPo ? "Signs the Purchase Order" : "Not signed yet"])];
+const prPoSigList = pr => PRX.CHAIN_PO.map(r => [PRX.SIGNERS[r], prPos(pr)[0]?.sigs?.[r]]);
 
 function viewPr(el) {
   const pr = amsGetPr(P.get("id"));
@@ -371,16 +412,49 @@ function viewPr(el) {
       <a class="abtn ghost sm" href="?v=procurement">← Back to Procurement</a></div>`;
     return;
   }
+  /* a merged request advances once its shared PO is fully signed */
+  if (pr.status === "merged" && pr.mergedInto) {
+    const par = amsGetPr(pr.mergedInto.prId);
+    if (par && prAllPoSigned(par)) {
+      pr.status = "purchase";
+      prSave(pr, `Shared PO ${pr.mergedInto.poNo} fully signed — ready to purchase`, { title: "PO approved", desc: `${pr.no} ← ${pr.mergedInto.poNo}` });
+      prNotifyRequester(`Your purchase request ${pr.no} was approved via shared Purchase Order ${pr.mergedInto.poNo}. Procurement will purchase the item(s).`, pr);
+    }
+  }
   if (P.get("edit") && pr.status === "returned" && prIsRequester(pr)) return prRenderForm(el, pr);
 
-  const cur = pr.currency, isProc = prIsProc(), mine = prMine(pr), step = PRX.STEP_OF[pr.status];
+  const cur = pr.currency, isProc = prIsProc(), mine = prMine(pr), step = PRX.STEP_OF[prEffStatus(pr)];
   const dead = pr.status === "rejected" || pr.status === "cancelled";
-  const quotes = pr.quotes || [], acc = prAccepted(pr), lines = prLines(pr), next = prNextSigner(pr);
+  const quotes = pr.quotes || [], accs = prAcceptedAll(pr), acc = accs[0] || null;
+  const lines = prLines(pr), next = prNextSigner(pr), pos = prPos(pr), pendingPo = prPendingPo(pr);
+  const uncovered = prUncovered(pr);
   const stepLabel = (s, i) => i === 3 && pr.needsPo === true ? "Purchase Order" : i === 3 && pr.needsPo === false ? "PR Approval" : s;
 
   /* ----- the one thing that has to happen next ----- */
+  const delForm = `<form id="prDelForm" class="inline-form pr-plain"><div class="grid-2">
+    <div><label>Delivery date *</label><input type="date" name="date" required value="${prToday()}" max="${prToday()}"></div>
+    <div><label>Invoice / receipt</label><input type="file" name="files" multiple></div>
+    <div style="grid-column:1/-1"><label>Hand-over note</label><input name="note" maxlength="300"></div></div>
+    <button class="abtn" style="margin-top:10px">Purchased &amp; handed over to requester</button></form>`;
+  const holdBox = prHoldable(pr) && isProc ? `<div style="margin-top:10px;border-top:1px dashed #d6dee6;padding-top:10px">
+    <button class="abtn ghost sm" type="button" id="prHoldToggle">⏸ Put this request on hold</button>
+    <div id="prHoldForm" class="hidden" style="margin-top:8px"><div class="grid-2">
+      <div><label>Reason for the hold *</label><select id="prHoldReason">${PRX.HOLD_REASONS.map(r => `<option>${r}</option>`).join("")}</select></div>
+      <div><label>Details ${" "}<span class="sub2">(required for “Other”)</span></label><input id="prHoldNote" maxlength="300" placeholder="e.g. PO approved but funds not released this quarter"></div></div>
+      <button class="abtn sm" type="button" data-act="hold" style="margin-top:8px">Confirm hold</button></div></div>` : "";
   let action = "";
-  if (pr.status === "review" && isProc) action = `
+  if (pr.status === "hold") action = isProc ? `
+    <p><b>This request is on hold</b> — ${escA(pr.hold?.reason || "no reason recorded")} · held by ${escA(pr.hold?.by || "")} on ${amsFmtDate(pr.hold?.at)}. It stays approved but is not released for purchase.</p>
+    <div class="pr-btns"><button class="abtn" data-act="release">▶ Release — back to ${escA(PRX.STATUS[pr.hold?.prev]?.[0] || "processing")}</button>
+      <button class="abtn danger" data-act="cancel">Cancel this request</button></div>` : "";
+  else if (pr.status === "merged") {
+    const par = pr.mergedInto ? amsGetPr(pr.mergedInto.prId) : null;
+    const ready = par && prAllPoSigned(par);
+    action = `<p>This request's items are ordered on the shared Purchase Order <b>${escA(pr.mergedInto?.poNo || "")}</b>${par ? ` on ${`<a href="${prLink(par)}">${escA(par.no)}</a>`}.` : "."}
+      ${ready ? `The PO is fully signed — buy the item(s), hand them to <b>${escA(pr.requester.name)}</b>, then record the hand-over.` : "It is waiting for the shared PO's signatures."}</p>
+    ${ready && isProc ? delForm : ""}`;
+  }
+  else if (pr.status === "review" && isProc) action = `
     <p>Check the request. If something is wrong or missing, return it to the requester with a comment; otherwise proceed to quotations.</p>
     <div class="inline-form pr-plain"><label>Comment (required when returning or rejecting)</label><textarea id="prCmt" rows="2" maxlength="600"></textarea></div>
     <div class="pr-btns"><button class="abtn" data-act="accept">Request is correct — proceed</button>
@@ -390,27 +464,28 @@ function viewPr(el) {
     <div class="pr-btns"><a class="abtn" href="?v=pr&id=${encodeURIComponent(pr.id)}&edit=1">Edit &amp; resubmit</a>
       <button class="abtn danger" data-act="cancel">Cancel this request</button></div>`;
   else if (pr.status === "quotes" && isProc) action = quotes.length < PRX.MIN_QUOTES
-    ? `<p>Record <b>${PRX.MIN_QUOTES} quotations</b> below, each with its evidence (the supplier's offer, a photo or a screenshot). ${quotes.length} of ${PRX.MIN_QUOTES} added.</p>`
-    : `<p>All quotations are in. Compare them below and <b>select the winning quotation</b>.</p>`;
-  else if ((pr.status === "pr_sign" || pr.status === "po_sign") && mine && next !== "supplier") action = `
-    <p>Your signature is required as <b>${escA(PRX.SIGNERS[next])}</b> on ${pr.status === "po_sign" ? `Purchase Order <b>${escA(pr.po.no)}</b>` : `Purchase Request <b>${escA(pr.no)}</b>`}
-      — ${escA(acc?.supplier || "")}, <b>${prMoney(prTotal(pr), cur)}</b>.${staff.role !== next ? " You are signing as Master Admin on behalf of this role." : ""}</p>
+    ? `<p>Record <b>${PRX.MIN_QUOTES} quotations</b> below, each with its evidence (the supplier's offer, a photo or a screenshot). ${quotes.length} of ${PRX.MIN_QUOTES} added. A quotation may cover all items or only some of them.</p>`
+    : `<p>Compare the quotations below and <b>select a quotation for each item</b> — items may come from different suppliers. ${uncovered.length} of ${pr.items.length} item(s) still need a quotation.</p>`;
+  else if (pr.status === "pr_sign" && mine && next) action = `
+    <p>Your signature is required as <b>${escA(PRX.SIGNERS[next])}</b> on Purchase Request <b>${escA(pr.no)}</b>
+      — ${escA(accs.map(q => q.supplier).join(", ") || "")}, <b>${prMoney(prTotal(pr), cur)}</b>.${staff.role !== next ? " You are signing as Master Admin on behalf of this role." : ""}</p>
     <div class="inline-form pr-plain"><label>Comment (required when declining)</label><textarea id="prCmt" rows="2" maxlength="600"></textarea></div>
     <div class="pr-btns"><button class="abtn" data-act="sign">✍ Sign electronically</button><button class="abtn danger" data-act="decline">Decline</button></div>`;
-  else if (pr.status === "po_sign" && next === "supplier" && isProc) action = `
-    <p>KII has signed the PO. Send it to the supplier, then record the supplier's signature and attach the signed copy.</p>
-    <form id="prSupForm" class="inline-form pr-plain"><div class="grid-2">
-      <div><label>Supplier representative name *</label><input name="name" required maxlength="100" value="${escA(acc?.signName || "")}"></div>
+  else if (pr.status === "po_sign" && pendingPo && next !== "supplier" && mine) action = `
+    <p>Your signature is required as <b>${escA(PRX.SIGNERS[next])}</b> on Purchase Order <b>${escA(pendingPo.no)}</b>
+      — ${escA(pendingPo.supplier.name)}, <b>${prMoney(prPoTotals(pr, pendingPo).total, cur)}</b>${pos.length > 1 ? ` (PO ${pos.indexOf(pendingPo) + 1} of ${pos.length})` : ""}.${staff.role !== next ? " You are signing as Master Admin on behalf of this role." : ""}</p>
+    <div class="inline-form pr-plain"><label>Comment (required when declining)</label><textarea id="prCmt" rows="2" maxlength="600"></textarea></div>
+    <div class="pr-btns"><button class="abtn" data-act="sign">✍ Sign electronically</button><button class="abtn danger" data-act="decline">Decline</button></div>`;
+  else if (pr.status === "po_sign" && pendingPo && next === "supplier" && isProc) action = `
+    <p>KII has signed Purchase Order <b>${escA(pendingPo.no)}</b> (${escA(pendingPo.supplier.name)}). Send it to the supplier, then record the supplier's signature and attach the signed copy.</p>
+    <form id="prSupForm" data-po="${pendingPo.id}" class="inline-form pr-plain"><div class="grid-2">
+      <div><label>Supplier representative name *</label><input name="name" required maxlength="100" value="${escA(pendingPo.supplier.signName || "")}"></div>
       <div><label>Date signed *</label><input type="date" name="date" required value="${prToday()}" max="${prToday()}"></div>
       <div><label>Signed PO copy *</label><input type="file" name="files" required multiple></div></div>
       <button class="abtn" style="margin-top:10px">Record supplier signature</button></form>`;
   else if (pr.status === "purchase" && isProc) action = `
     <p>Fully approved. Buy the item(s), hand them to <b>${escA(pr.requester.name)}</b>, then record the hand-over. The requester is notified to complete the Reception &amp; Control form.</p>
-    <form id="prDelForm" class="inline-form pr-plain"><div class="grid-2">
-      <div><label>Delivery date *</label><input type="date" name="date" required value="${prToday()}" max="${prToday()}"></div>
-      <div><label>Invoice / receipt</label><input type="file" name="files" multiple></div>
-      <div style="grid-column:1/-1"><label>Hand-over note</label><input name="note" maxlength="300"></div></div>
-      <button class="abtn" style="margin-top:10px">Purchased &amp; handed over to requester</button></form>`;
+    ${delForm}${holdBox}`;
   else if (pr.status === "delivered" && prIsRequester(pr)) action = `
     <p>Your item(s) were handed over on <b>${amsFmtDate(pr.delivery.date)}</b> by ${escA(pr.delivery.by)}. Check them and complete the Reception &amp; Control form — this closes the request.</p>
     <form id="prRecForm">
@@ -429,28 +504,33 @@ function viewPr(el) {
   const actionCard = dead ? `<div class="ams-card pr-alert"><b>${pr.status === "rejected" ? "Rejected" : "Cancelled"}</b>${pr.closed ? ` by ${escA(pr.closed.by)} on ${amsFmtDate(pr.closed.at)}${pr.closed.comment ? ": " + escA(pr.closed.comment) : ""}` : ""}</div>`
     : pr.status === "completed" ? `<div class="ams-card pr-ok"><b>Completed.</b> Received and signed by ${escA(pr.receipt?.sig?.name || "")} on ${amsFmtDate(pr.receipt?.at)}.</div>`
     : action ? `<div class="ams-card pr-action"><h3>Action required from you</h3>${action}</div>`
-    : `<div class="ams-card pr-wait"><b>Waiting for:</b> ${escA(prWaiting(pr))}</div>`;
+    : `<div class="ams-card pr-wait"><b>Waiting for:</b> ${escA(prWaiting(pr))}</div>${pr.status !== "purchase" ? holdBox : ""}`;
 
   /* ----- quotations ----- */
   const canQuote = pr.status === "quotes" && isProc;
-  const lowest = quotes.length ? Math.min(...quotes.map(prQuoteTotal)) : 0;
-  const quoteCard = step < 2 && !quotes.length ? "" : `<div class="ams-card"><h3>Quotations (RFQ) <span class="sub2">${quotes.length} of ${PRX.MIN_QUOTES} required</span></h3>
-    <table class="tbl"><thead><tr><th>RFQ #</th><th>Supplier</th><th>Total</th><th>Delivery</th><th>Payment terms</th><th>Evidence</th><th>Selection</th><th></th></tr></thead><tbody>
+  /* cheapest offer per item among pending quotes — for the not-lowest selection check */
+  const itemBest = i => Math.min(...quotes.filter(q => q.status !== "Accepted" && (q.covers || []).includes(i))
+    .map(q => { const l = (q.lines || []).find(x => x.itemIdx === i); return l ? prNum(l.qty) * prNum(l.unitPrice) + prNum(l.fee) - prNum(l.discount) : Infinity; }));
+  const qCoversText = q => (q.covers || []).map(i => `#${i + 1}`).join(", ");
+  const quoteCard = step < 2 && !quotes.length ? "" : `<div class="ams-card"><h3>Quotations (RFQ) <span class="sub2">${quotes.length} of ${PRX.MIN_QUOTES} required · a quotation may cover all items or only some</span></h3>
+    ${uncovered.length && pr.status === "quotes" ? `<div class="sub2" style="margin-bottom:8px"><b>Items still needing a quotation:</b> ${uncovered.map(i => `#${i + 1} ${escA(pr.items[i].desc)}`).join(" · ")}</div>` : ""}
+    <table class="tbl"><thead><tr><th>RFQ #</th><th>Supplier</th><th>Items covered</th><th>Total</th><th>Delivery</th><th>Payment terms</th><th>Evidence</th><th>Selection</th><th></th></tr></thead><tbody>
     ${quotes.map(q => `<tr>
       <td><b>${escA(q.no)}</b><div class="sub2">${amsFmtDate(q.issueDate)}</div></td>
       <td><b>${escA(q.supplier)}</b><div class="sub2">${escA([q.supplierPhone, q.supplierEmail].filter(Boolean).join(" · "))}</div></td>
-      <td style="white-space:nowrap"><b>${prMoney(prQuoteTotal(q), cur)}</b>${prQuoteTotal(q) === lowest && quotes.length > 1 ? '<div class="sub2" style="color:#15803d">Lowest</div>' : ""}</td>
+      <td>${escA(qCoversText(q) || "—")}</td>
+      <td style="white-space:nowrap"><b>${prMoney(prQuoteTotal(q), cur)}</b></td>
       <td>${escA(q.deliveryDuration || "—")}</td><td>${escA(q.paymentTerms || "—")}</td><td>${prFiles(q.evidence)}</td>
-      <td>${chipStatus(q.status)}</td>
+      <td>${q.status === "Pending" && uncovered.length && !(q.covers || []).some(i => uncovered.includes(i)) ? '<span class="chip chip-inactive">Not selected</span>' : chipStatus(q.status)}</td>
       <td style="white-space:nowrap"><button class="abtn ghost sm" data-print="rfq" data-q="${q.id}">Print RFQ</button>
-        ${canQuote && quotes.length >= PRX.MIN_QUOTES ? `<button class="abtn sm" data-qsel="${q.id}">Select</button>` : ""}
-        ${canQuote ? `<button class="pr-x" data-qdel="${q.id}" title="Remove quotation">×</button>` : ""}</td>
-    </tr>`).join("") || '<tr><td colspan="8"><div class="empty-state">No quotations recorded yet.</div></td></tr>'}
+        ${canQuote && q.status !== "Accepted" && quotes.length >= PRX.MIN_QUOTES && uncovered.length && (q.covers || []).some(i => uncovered.includes(i)) ? `<button class="abtn sm" data-qsel="${q.id}">Select</button>` : ""}
+        ${canQuote && q.status !== "Accepted" ? `<button class="pr-x" data-qdel="${q.id}" title="Remove quotation">×</button>` : ""}</td>
+    </tr>`).join("") || '<tr><td colspan="9"><div class="empty-state">No quotations recorded yet.</div></td></tr>'}
     </tbody></table>
-    ${acc?.selectionNote ? `<div class="sub2" style="margin-top:8px"><b>Selection note:</b> ${escA(acc.selectionNote)}</div>` : ""}
-    ${canQuote && quotes.length >= PRX.MIN_QUOTES ? `<div class="inline-form pr-plain" style="margin-top:12px"><label>Selection note (required if you do not select the lowest quotation)</label>
+    ${accs.filter(q => q.selectionNote).map(q => `<div class="sub2" style="margin-top:8px"><b>Selection note (${escA(q.no)}):</b> ${escA(q.selectionNote)}</div>`).join("")}
+    ${canQuote && quotes.length >= PRX.MIN_QUOTES ? `<div class="inline-form pr-plain" style="margin-top:12px"><label>Selection note (required if you do not select the lowest quotation for an item)</label>
       <input id="prSelNote" maxlength="300" placeholder="e.g. better warranty, faster delivery, only supplier meeting the specification"></div>` : ""}
-    ${canQuote && quotes.length < 5 ? `<button class="abtn ghost sm ${quotes.length < PRX.MIN_QUOTES ? "hidden" : ""}" id="prQToggle" style="margin-top:10px">${IC.plus} Add another quotation</button>
+    ${canQuote && quotes.length < 5 && uncovered.length ? `<button class="abtn ghost sm ${quotes.length < PRX.MIN_QUOTES ? "hidden" : ""}" id="prQToggle" style="margin-top:10px">${IC.plus} Add another quotation</button>
     <form id="prQForm" class="inline-form ${quotes.length < PRX.MIN_QUOTES ? "" : "hidden"}" style="margin-top:12px">
       <b>Quotation ${quotes.length + 1} of ${PRX.MIN_QUOTES}</b>
       <div class="grid-2">
@@ -464,15 +544,16 @@ function viewPr(el) {
         <div><label>Buyer name *</label><input name="buyerName" required value="${escA(staff.name)}"></div>
         <div><label>Buyer contact</label><input name="buyerContact" value="${escA(staff.phone || "")}"></div>
         <div><label>Buyer email</label><input name="buyerEmail" type="email" value="${escA(staff.email || "")}"></div>
-        <div style="grid-column:1/-1"><label>Purpose of the RFQ *</label><input name="purpose" required maxlength="300" value="${escA(`Quotation for ${prSummary(pr)} — ${prProject(pr)}`.slice(0, 300))}"></div>
+        <div style="grid-column:1/-1"><label>Purpose of the RFQ *</label><input name="purpose" required maxlength="300" value="${escA((pr.purpose || `Quotation for ${prSummary(pr)} — ${prProject(pr)}`).slice(0, 300))}"></div>
       </div>
-      <label>Items &amp; price (${cur})</label>
-      <table class="tbl pr-edit"><thead><tr><th>Item description</th><th>Specification offered</th><th>Qty</th><th>Unit</th><th>Unit price *</th><th>Delivery / installation fee</th><th>Potential discount</th><th>Total</th></tr></thead><tbody>
-      ${pr.items.map((it, i) => `<tr class="pr-qline"><td><b>${escA(it.desc)}</b></td><td><input data-q="spec" maxlength="200"></td><td>${it.qty}</td><td>${escA(it.uom)}</td>
-        <td><input data-q="unitPrice" type="number" min="0" step="any" required data-qty="${it.qty}"></td>
-        <td><input data-q="fee" type="number" min="0" step="any" value="0"></td><td><input data-q="discount" type="number" min="0" step="any" value="0"></td>
-        <td class="pr-lt">0</td></tr>`).join("")}
-      </tbody><tfoot><tr><td colspan="7" style="text-align:right"><b>Quotation total</b></td><td><b id="prQTotal">0</b></td></tr></tfoot></table>
+      <label>Items &amp; price (${cur}) <span class="sub2">— tick only the items this supplier is quoting for</span></label>
+      <table class="tbl pr-edit"><thead><tr><th style="width:56px">Covers</th><th>Item description</th><th>Specification offered</th><th>Qty</th><th>Unit</th><th>Unit price *</th><th>Delivery / installation fee</th><th>Potential discount</th><th>Total</th></tr></thead><tbody>
+      ${pr.items.map((it, i) => { const already = prCoveredSet(pr).has(i); return `<tr class="pr-qline"><td><input type="checkbox" data-q="cov" data-i="${i}" ${already ? "disabled" : "checked"}>${already ? `<div class="sub2">covered</div>` : ""}</td>
+        <td><b>${escA(it.desc)}</b></td><td><input data-q="spec" maxlength="200" ${already ? "disabled" : ""}></td><td>${it.qty}</td><td>${escA(it.uom)}</td>
+        <td><input data-q="unitPrice" type="number" min="0" step="any" ${already ? "disabled" : "required"} data-qty="${it.qty}"></td>
+        <td><input data-q="fee" type="number" min="0" step="any" value="0" ${already ? "disabled" : ""}></td><td><input data-q="discount" type="number" min="0" step="any" value="0" ${already ? "disabled" : ""}></td>
+        <td class="pr-lt">0</td></tr>`; }).join("")}
+      </tbody><tfoot><tr><td colspan="8" style="text-align:right"><b>Quotation total</b></td><td><b id="prQTotal">0</b></td></tr></tfoot></table>
       <div class="grid-2">
         <div><label>Delivery &amp; payment terms</label><input name="paymentTerms" maxlength="200" placeholder="e.g. Cash on delivery, 30 days credit"></div>
         <div><label>Delivery duration</label><input name="deliveryDuration" maxlength="80" placeholder="e.g. 5 working days"></div>
@@ -487,60 +568,72 @@ function viewPr(el) {
     </form>` : ""}
   </div>`;
 
-  /* ----- purchase order ----- */
-  const po = pr.po, pt = prPoTotals(pr);
+  /* ----- purchase orders (one per supplier) ----- */
   const kv = rows => `<table class="tbl pr-kv"><tbody>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v || "—"}</td></tr>`).join("")}</tbody></table>`;
   const lineTable = (ls, extra) => `<table class="tbl"><thead><tr><th>#</th><th>Item / service</th><th>Specification</th><th>Unit</th><th>Qty</th><th>Unit price</th><th>Total</th>${extra ? "<th>Note</th>" : ""}</tr></thead><tbody>
-    ${ls.map((l, i) => `<tr><td>${i + 1}</td><td><b>${escA(l.desc)}</b></td><td>${escA(l.spec || "—")}</td><td>${escA(l.uom)}</td><td>${l.qty}</td>
+    ${ls.map((l, i) => `<tr><td>${i + 1}</td><td><b>${escA(l.desc)}</b>${l.src ? `<div class="sub2">for ${escA(l.src.prNo)}</div>` : ""}</td><td>${escA(l.spec || "—")}</td><td>${escA(l.uom)}</td><td>${l.qty}</td>
       <td>${prMoney(l.unitPrice, cur)}</td><td><b>${prMoney(l.qty * l.unitPrice, cur)}</b></td>${extra ? `<td>${escA(l.note || "")}</td>` : ""}</tr>`).join("")}</tbody></table>`;
+  /* requests that can be merged into a shared PO (early-stage, same currency, not merged yet) */
+  const mergables = (isProc && pr.status === "po_prep") ? amsGetPrs().filter(x => x.id !== pr.id && !x.mergedInto
+    && ["review", "quotes", "returned"].includes(x.status) && x.currency === cur && prCanSee(x)) : [];
   let poCard = "";
-  if (pr.status === "po_prep" && isProc) poCard = `<div class="ams-card pr-action"><h3>Prepare Purchase Order</h3>
-    <p>The selected quotation (${prMoney(prQuoteTotal(acc), cur)}) is above ${prLimitText(cur)}, so a Purchase Order is required. The PO number is assigned when you issue it.</p>
-    <form id="prPoForm" class="inline-form pr-plain">
-      <b>Buyer information</b><div class="grid-2">
-        <div><label>Buyer name *</label><input name="bName" required value="Kurdistan Innovation Institute (KII)"></div>
-        <div><label>Buyer address *</label><input name="bAddress" required value="Erbil, Kurdistan Region, Iraq"></div>
-        <div><label>Contact number</label><input name="bPhone" value="${escA(acc.buyerContact || staff.phone || "")}"></div>
-        <div><label>Email address</label><input name="bEmail" type="email" value="${escA(acc.buyerEmail || staff.email || "")}"></div>
-        <div><label>Date of request</label><input type="date" name="bDate" value="${escA(String(pr.createdAt).slice(0, 10))}"></div></div>
-      <b>Supplier information</b><div class="grid-2">
-        <div><label>Supplier name *</label><input name="sName" required value="${escA(acc.supplier)}"></div>
-        <div><label>Supplier address</label><input name="sAddress" value="${escA(acc.supplierAddress || "")}"></div>
-        <div><label>Contact number</label><input name="sPhone" value="${escA(acc.supplierPhone || "")}"></div>
-        <div><label>Email address</label><input name="sEmail" type="email" value="${escA(acc.supplierEmail || "")}"></div>
-        <div><label>Expected delivery date *</label><input type="date" name="sDelivery" required min="${prToday()}"></div></div>
-      <b>Ship to</b><div class="grid-2">
-        <div><label>Receiving area name *</label><input name="rArea" required value="${escA(pr.department)}"></div>
-        <div><label>Receiver name *</label><input name="rName" required value="${escA(pr.requester.name)}"></div>
-        <div><label>Receiver address *</label><input name="rAddress" required value="${escA(acc.deliveryLocation || "KII Office, Erbil")}"></div>
-        <div><label>Contact number</label><input name="rPhone" value="${escA(pr.contact.phone)}"></div>
-        <div><label>Email address</label><input name="rEmail" type="email" value="${escA(pr.contact.email)}"></div>
-        <div><label>Incoterms</label><select name="incoterms">${PRX.INCOTERMS.map(x => `<option>${x}</option>`).join("")}</select></div></div>
-      <b>Items / services</b>
-      <table class="tbl pr-edit"><thead><tr><th>#</th><th>Item / service</th><th>Detail &amp; specification</th><th>Unit</th><th>Qty</th><th>Unit price</th><th>Total</th><th>Note</th></tr></thead><tbody>
-      ${lines.map((l, i) => `<tr><td>${i + 1}</td><td><b>${escA(l.desc)}</b></td><td>${escA(l.spec || "—")}</td><td>${escA(l.uom)}</td><td>${l.qty}</td>
-        <td>${prMoney(l.unitPrice, cur)}</td><td>${prMoney(l.qty * l.unitPrice, cur)}</td><td><input data-pon="${i}" maxlength="160"></td></tr>`).join("")}</tbody></table>
-      <div class="grid-2">
-        <div><label>Taxes (${cur})</label><input type="number" name="tax" min="0" step="any" value="0"></div>
-        <div><label>Delivery fee (${cur})</label><input type="number" name="deliveryFee" min="0" step="any" value="${acc.lines.reduce((s, l) => s + prNum(l.fee), 0)}"></div>
-        <div><label>Discount (${cur})</label><input type="number" name="discount" min="0" step="any" value="${acc.lines.reduce((s, l) => s + prNum(l.discount), 0)}"></div>
-        <div><label>Total after discount</label><input id="prPoTotal" disabled></div>
-        <div style="grid-column:1/-1"><label>Terms and conditions</label><textarea name="terms" rows="4">${escA(PRX.TERMS)}</textarea></div>
-        <div style="grid-column:1/-1"><label>Additional note</label><textarea name="note" rows="2" maxlength="600"></textarea></div></div>
-      <button class="abtn" style="margin-top:10px">Issue PO &amp; send for signatures</button></form></div>`;
-  else if (po) poCard = `<div class="ams-card"><div class="page-head-row"><h3 style="margin:0">Purchase Order ${escA(po.no)}</h3>
-      <button class="abtn ghost sm" data-print="po">Print PO</button></div>
+  if (pr.status === "po_prep" && isProc) {
+    const needPo = accs.filter(q => !pos.some(p => p.quoteId === q.id));
+    poCard = `<div class="ams-card pr-action"><h3>Prepare Purchase Orders</h3>
+      <p>Each supplier gets its own Purchase Order. ${needPo.length} PO(s) left to issue${pos.length ? ` — ${pos.map(p => escA(p.no)).join(", ")} already issued` : ""}.</p>
+      ${pos.length ? `<div class="pr-issued">${pos.map(p => `<span class="chip chip-approved">${escA(p.no)} — ${escA(p.supplier.name)} ✓</span>`).join(" ")}</div>` : ""}
+      ${needPo.map(q => { const qls = prQLines(q); return `
+      <form class="pr-poform inline-form pr-plain" data-q="${q.id}" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-top:12px">
+        <h4 style="margin:0 0 6px">PO for ${escA(q.supplier)} — ${escA(q.no)} · ${prMoney(prQuoteTotal(q), cur)} · items ${escA(qCoversText(q))}</h4>
+        <b>Buyer information</b><div class="grid-2">
+          <div><label>Buyer name *</label><input name="bName" required value="Kurdistan Innovation Institute (KII)"></div>
+          <div><label>Buyer address *</label><input name="bAddress" required value="Erbil, Kurdistan Region, Iraq"></div>
+          <div><label>Contact number</label><input name="bPhone" value="${escA(q.buyerContact || staff.phone || "")}"></div>
+          <div><label>Email address</label><input name="bEmail" type="email" value="${escA(q.buyerEmail || staff.email || "")}"></div>
+          <div><label>Date of request</label><input type="date" name="bDate" value="${escA(String(pr.createdAt).slice(0, 10))}"></div></div>
+        <b>Supplier information</b><div class="grid-2">
+          <div><label>Supplier name *</label><input name="sName" required value="${escA(q.supplier)}"></div>
+          <div><label>Supplier address</label><input name="sAddress" value="${escA(q.supplierAddress || "")}"></div>
+          <div><label>Contact number</label><input name="sPhone" value="${escA(q.supplierPhone || "")}"></div>
+          <div><label>Email address</label><input name="sEmail" type="email" value="${escA(q.supplierEmail || "")}"></div>
+          <div><label>Expected delivery date *</label><input type="date" name="sDelivery" required min="${prToday()}"></div></div>
+        <b>Ship to</b><div class="grid-2">
+          <div><label>Receiving area name *</label><input name="rArea" required value="${escA(pr.department)}"></div>
+          <div><label>Receiver name *</label><input name="rName" required value="${escA(pr.requester.name)}"></div>
+          <div><label>Receiver address *</label><input name="rAddress" required value="${escA(q.deliveryLocation || "KII Office, Erbil")}"></div>
+          <div><label>Contact number</label><input name="rPhone" value="${escA(pr.contact.phone)}"></div>
+          <div><label>Email address</label><input name="rEmail" type="email" value="${escA(pr.contact.email)}"></div>
+          <div><label>Incoterms</label><select name="incoterms">${PRX.INCOTERMS.map(x => `<option>${x}</option>`).join("")}</select></div></div>
+        <b>Items / services</b>
+        <table class="tbl pr-edit"><thead><tr><th>#</th><th>Item / service</th><th>Detail &amp; specification</th><th>Unit</th><th>Qty</th><th>Unit price</th><th>Total</th><th>Note</th></tr></thead><tbody>
+        ${qls.map((l, i) => `<tr><td>${i + 1}</td><td><b>${escA(l.desc)}</b></td><td>${escA(l.spec || "—")}</td><td>${escA(l.uom)}</td><td>${l.qty}</td>
+          <td>${prMoney(l.unitPrice, cur)}</td><td>${prMoney(l.qty * l.unitPrice, cur)}</td><td><input data-pon="${i}" maxlength="160"></td></tr>`).join("")}</tbody></table>
+        ${mergables.length ? `<label style="margin-top:8px;display:block"><b>Attach items from other requests</b> <span class="sub2">— same supplier / shared PO; the other request stays linked and its requester still signs reception</span></label>
+          <div class="pr-merge">${mergables.map(m => `<label class="pr-mergel"><input type="checkbox" data-mpr="${m.id}"> <b>${escA(m.no)}</b> — ${escA(m.requester?.name || "")} · ${escA(prSummary(m).slice(0, 90))} (${prMoney(prEstTotal(m), m.currency)})</label>`).join("")}</div>
+          <div data-mergezone></div>` : ""}
+        <div class="grid-2">
+          <div><label>Taxes (${cur})</label><input type="number" name="tax" min="0" step="any" value="0"></div>
+          <div><label>Delivery fee (${cur})</label><input type="number" name="deliveryFee" min="0" step="any" value="${qls.reduce((s, l) => s + prNum(l.fee), 0)}"></div>
+          <div><label>Discount (${cur})</label><input type="number" name="discount" min="0" step="any" value="${qls.reduce((s, l) => s + prNum(l.discount), 0)}"></div>
+          <div><label>Total after discount</label><input class="prPoTotal" disabled></div>
+          <div style="grid-column:1/-1"><label>Terms and conditions</label><textarea name="terms" rows="4">${escA(PRX.TERMS)}</textarea></div>
+          <div style="grid-column:1/-1"><label>Additional note</label><textarea name="note" rows="2" maxlength="600"></textarea></div></div>
+        <button class="abtn" style="margin-top:10px">Issue PO &amp; send for signatures</button></form>`; }).join("")}
+    </div>`;
+  }
+  poCard += pos.map(po => { const pt = prPoTotals(pr, po); return `<div class="ams-card"><div class="page-head-row"><h3 style="margin:0">Purchase Order ${escA(po.no)}</h3>
+      <button class="abtn ghost sm" data-print="po" data-po="${po.id}">Print PO</button></div>
     <div class="grid-3col pr-parties">
       <div><div class="md-k">Buyer</div><b>${escA(po.buyer.name)}</b><div class="sub2">${escA(po.buyer.address)}<br>${escA([po.buyer.phone, po.buyer.email].filter(Boolean).join(" · "))}</div></div>
       <div><div class="md-k">Supplier</div><b>${escA(po.supplier.name)}</b><div class="sub2">${escA(po.supplier.address || "")}<br>${escA([po.supplier.phone, po.supplier.email].filter(Boolean).join(" · "))}<br>Expected delivery: ${amsFmtDate(po.supplier.delivery)}</div></div>
       <div><div class="md-k">Ship to</div><b>${escA(po.shipTo.area)}</b><div class="sub2">${escA(po.shipTo.name)} · ${escA(po.shipTo.address)}<br>Incoterms: ${escA(po.shipTo.incoterms)}</div></div>
     </div>
-    ${lineTable(lines.map((l, i) => ({ ...l, note: po.notes?.[i] || "" })), true)}
+    ${lineTable((po.lines || lines).map((l, i) => ({ ...l, note: po.notes?.[i] || l.note || "" })), true)}
     <div class="pr-totals"><span>Subtotal <b>${prMoney(pt.sub, cur)}</b></span><span>Taxes <b>${prMoney(pt.tax, cur)}</b></span><span>Delivery fee <b>${prMoney(pt.fee, cur)}</b></span>
       <span>Discount <b>− ${prMoney(pt.disc, cur)}</b></span><span class="grand">Total after discount <b>${prMoney(pt.total, cur)}</b></span></div>
-    <div class="md-k" style="margin-top:14px">Approval &amp; authentication</div>${prSigBoxes(prPoSigList(pr))}
+    <div class="md-k" style="margin-top:14px">Approval &amp; authentication</div>${prSigBoxes(PRX.CHAIN_PO.map(r => [PRX.SIGNERS[r], po.sigs?.[r]]))}
     ${po.supplierFiles?.length ? `<div style="margin-top:8px"><span class="md-k">Signed PO copy</span> ${prFiles(po.supplierFiles)}</div>` : ""}
-  </div>`;
+  </div>`; }).join("");
 
   /* ----- delivery & reception ----- */
   const rc = pr.receipt;
@@ -564,10 +657,12 @@ function viewPr(el) {
       <span>${!dead && i < step ? "✓" : i + 1}</span>${stepLabel(s, i)}</div>`).join("")}</div>
     ${actionCard}
     <div class="ams-card"><h3>Purchase Request</h3>
+      ${pr.mergedInto ? `<div class="pr-alert" style="padding:8px 10px;border-radius:8px;margin-bottom:10px">Merged into shared Purchase Order <b>${escA(pr.mergedInto.poNo)}</b> on <a href="?v=pr&id=${encodeURIComponent(pr.mergedInto.prId)}">${escA(pr.mergedInto.prNo)}</a></div>` : ""}
       <div class="grid-2col">
         ${kv([["PR number", `<b>${escA(pr.no)}</b>`], ["Date", amsFmtDate(pr.createdAt)], ["Applicant / project", escA(prProject(pr))], ["Department", escA(pr.department)]])}
         ${kv([["Contact person", escA(pr.contact.name)], ["Phone", escA(pr.contact.phone)], ["Email", escA(pr.contact.email)], ["Type of request", `<b>${escA(prTypeLabel(pr))}</b>`]])}
       </div>
+      ${pr.purpose ? `<div class="sub2" style="margin-top:6px"><b>Purpose:</b> ${escA(pr.purpose)}</div>` : ""}
       <table class="tbl" style="margin-top:12px"><thead><tr><th>#</th><th>Item / service description</th><th>Quantity</th><th>Unit</th><th>Estimated cost</th><th>Estimated total</th><th>Note</th></tr></thead><tbody>
       ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td><b>${escA(it.desc)}</b></td><td>${it.qty}</td><td>${escA(it.uom)}</td><td>${prMoney(it.unitCost, cur)}</td>
         <td><b>${prMoney(it.qty * it.unitCost, cur)}</b></td><td class="sub2">${escA(it.note || "")}</td></tr>`).join("")}
@@ -589,11 +684,31 @@ function viewPr(el) {
     prSave(pr, text, { title: status === "rejected" ? "PR rejected" : "PR cancelled", desc: pr.no });
   };
   bindUploadViewers(root);
-  $$ams("[data-print]", root).forEach(b => b.addEventListener("click", () => prPrint(b.dataset.print, pr, b.dataset.q)));
+  $$ams("[data-print]", root).forEach(b => b.addEventListener("click", () => prPrint(b.dataset.print, pr, b.dataset.q, b.dataset.po)));
+  $ams("#prHoldToggle", root)?.addEventListener("click", () => $ams("#prHoldForm", root)?.classList.toggle("hidden"));
 
   $$ams("[data-act]", root).forEach(b => b.addEventListener("click", () => {
     const act = b.dataset.act, c = cmt();
     if (["return", "reject", "decline"].includes(act) && !c) return alert("Please write a comment explaining why.");
+    if (act === "hold") {
+      const reason = ($ams("#prHoldReason", root)?.value || "");
+      const note = ($ams("#prHoldNote", root)?.value || "").trim();
+      if (reason === "Other" && !note) { $ams("#prHoldNote", root)?.focus(); return alert("Please write the reason for the hold."); }
+      pr.hold = { prev: pr.status, reason: reason + (note ? " — " + note : ""), by: staff.name, at: new Date().toISOString() };
+      pr.status = "hold";
+      prSave(pr, `Put on hold — ${pr.hold.reason}`, { title: "PR on hold", desc: `${pr.no} · ${pr.hold.reason}` });
+      prNotifyRequester(`Your purchase request ${pr.no} was put on hold: ${pr.hold.reason}`, pr);
+      prNotifyProc(`${pr.no} put on hold by ${staff.name} — ${pr.hold.reason}`, pr);
+      nav(here); return;
+    }
+    if (act === "release") {
+      const from = pr.hold?.reason || "";
+      (pr.holds = pr.holds || []).push({ ...pr.hold, releasedAt: new Date().toISOString(), releasedBy: staff.name });
+      pr.status = pr.hold?.prev || "purchase"; pr.hold = null;
+      prSave(pr, `Hold released — back to ${PRX.STATUS[pr.status]?.[0] || pr.status}${from ? " (was held for: " + from + ")" : ""}`, { title: "PR released", desc: `${pr.no} released from hold` });
+      prNotifyRequester(`Your purchase request ${pr.no} was released from hold.`, pr);
+      nav(here); return;
+    }
     if (act === "accept") {
       pr.status = "quotes"; pr.review = { by: staff.name, at: new Date().toISOString(), comment: c };
       prSave(pr, `Reviewed and accepted by procurement${c ? " — " + c : ""}`);
@@ -616,20 +731,20 @@ function viewPr(el) {
       prNotifyRequester(`Your purchase request ${pr.no} was declined by the ${PRX.SIGNERS[next]}: "${c}".`, pr);
       prNotifyProc(`${pr.no} was declined by the ${PRX.SIGNERS[next]}: "${c}".`, pr);
     } else if (act === "sign") {
-      const doc = pr.status === "po_sign" ? `Purchase Order ${pr.po.no}` : `Purchase Request ${pr.no}`;
-      if (!confirm(`Sign ${doc} electronically as ${PRX.SIGNERS[next]}?\n\n${staff.name}\n${prMoney(prTotal(pr), cur)}\n\nYour name, the date and the time will be recorded.`)) return;
-      const sigs = pr.status === "po_sign" ? (pr.po.sigs = pr.po.sigs || {}) : pr.sigs;
+      const isPo = pr.status === "po_sign", doc = isPo ? `Purchase Order ${pendingPo.no}` : `Purchase Request ${pr.no}`;
+      if (!confirm(`Sign ${doc} electronically as ${PRX.SIGNERS[next]}?\n\n${staff.name}\n${prMoney(isPo ? prPoTotals(pr, pendingPo).total : prTotal(pr), cur)}\n\nYour name, the date and the time will be recorded.`)) return;
+      const sigs = isPo ? (pendingPo.sigs = pendingPo.sigs || {}) : pr.sigs;
       sigs[next] = prSign(next);
-      const after = prNextSigner(pr);
-      if (!after) {
+      const after = prNextSigner(pr), afterPo = prPendingPo(pr);
+      if (!after && !isPo || (isPo && prAllPoSigned(pr))) {
         pr.status = "purchase";
         prSave(pr, `Signed by ${PRX.SIGNERS[next]} — fully approved`, { title: "PR approved", desc: `${pr.no} · ${prMoney(prTotal(pr), cur)}` });
         prNotifyProc(`${pr.no} is fully approved — please purchase and hand over to ${pr.requester.name}.`, pr);
         prNotifyRequester(`Your purchase request ${pr.no} is fully approved. Procurement will purchase the item(s).`, pr);
       } else {
         prSave(pr, `Signed by ${PRX.SIGNERS[next]}${c ? " — " + c : ""}`);
-        if (after === "supplier") prNotifyProc(`${pr.po.no} is signed by KII — please obtain the supplier's signature.`, pr);
-        else prNotifyRole(after, `${doc} (${prMoney(prTotal(pr), cur)}) is waiting for your signature.`, pr);
+        if (after === "supplier") prNotifyProc(`${afterPo.no} is signed by KII — please obtain the supplier's signature.`, pr);
+        else if (after) prNotifyRole(after, `${isPo ? `Purchase Order ${afterPo.no}` : `Purchase Request ${pr.no}`} (${prMoney(isPo ? prPoTotals(pr, afterPo).total : prTotal(pr), cur)}) is waiting for your signature.`, pr);
       }
     }
     nav(here);
@@ -642,24 +757,34 @@ function viewPr(el) {
     const qcalc = () => {
       let g = 0;
       $$ams(".pr-qline", qf).forEach(r => {
+        const cb = $ams('[data-q="cov"]', r), on = cb && cb.checked && !cb.disabled;
         const up = $ams('[data-q="unitPrice"]', r);
-        const t = prNum(up.dataset.qty) * prNum(up.value) + prNum($ams('[data-q="fee"]', r).value) - prNum($ams('[data-q="discount"]', r).value);
+        const t = on ? prNum(up.dataset.qty) * prNum(up.value) + prNum($ams('[data-q="fee"]', r).value) - prNum($ams('[data-q="discount"]', r).value) : 0;
         g += t; $ams(".pr-lt", r).textContent = prMoney(t, cur);
       });
       $ams("#prQTotal", qf).textContent = prMoney(g, cur);
     };
     qf.addEventListener("input", qcalc); qcalc();
+    qf.addEventListener("change", e => {
+      const cb = e.target.closest('[data-q="cov"]'); if (!cb) return;
+      const r = cb.closest(".pr-qline");
+      ["spec", "unitPrice", "fee", "discount"].forEach(k => { const inp = $ams(`[data-q="${k}"]`, r); if (inp && !cb.disabled) { inp.disabled = !cb.checked; inp.required = k === "unitPrice" && cb.checked; } });
+      qcalc();
+    });
     qf.addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = $ams("button", qf); btn.disabled = true;
       const evidence = await prUpload(qf.files, "proc/rfq");
       if (!evidence.length) { btn.disabled = false; return alert("The evidence file could not be saved. Please try again."); }
       const v = n => qf[n].value.trim();
+      const rows = $$ams(".pr-qline", qf).map((r, i) => ({ r, i })).filter(x => { const c = $ams('[data-q="cov"]', x.r); return c && c.checked && !c.disabled; });
+      if (!rows.length) { btn.disabled = false; return alert("Tick at least one item this quotation covers."); }
       const q = { id: amsUid("q"), no: `${pr.no.replace("-PR-", "-RFQ-")}-${String.fromCharCode(65 + quotes.length)}`, status: "Pending",
         supplier: v("supplier"), supplierAddress: v("supplierAddress"), supplierPhone: v("supplierPhone"), supplierEmail: v("supplierEmail"),
         issueDate: v("issueDate"), clarDeadline: v("clarDeadline"), subDeadline: v("subDeadline"),
         buyerName: v("buyerName"), buyerContact: v("buyerContact"), buyerEmail: v("buyerEmail"), purpose: v("purpose"),
-        lines: $$ams(".pr-qline", qf).map((r, i) => ({ desc: pr.items[i].desc, qty: pr.items[i].qty, uom: pr.items[i].uom, note: pr.items[i].note || "",
+        covers: rows.map(x => x.i),
+        lines: rows.map(({ r, i }) => ({ itemIdx: i, desc: pr.items[i].desc, qty: pr.items[i].qty, uom: pr.items[i].uom, note: pr.items[i].note || "",
           spec: $ams('[data-q="spec"]', r).value.trim(), unitPrice: prNum($ams('[data-q="unitPrice"]', r).value),
           fee: prNum($ams('[data-q="fee"]', r).value), discount: prNum($ams('[data-q="discount"]', r).value) })),
         paymentTerms: v("paymentTerms"), deliveryDuration: v("deliveryDuration"), deliveryLocation: v("deliveryLocation"),
@@ -680,48 +805,104 @@ function viewPr(el) {
   $$ams("[data-qsel]", root).forEach(b => b.addEventListener("click", () => {
     const q = quotes.find(x => x.id === b.dataset.qsel), note = ($ams("#prSelNote", root)?.value || "").trim();
     if (!q) return;
-    const total = prQuoteTotal(q), needsPo = prNeedsPo(total, cur);
-    if (total > lowest && !note) return alert("This is not the lowest quotation. Please write a selection note explaining the choice.");
-    if (!confirm(`Select ${q.supplier} — ${prMoney(total, cur)}?\n\n${needsPo ? `Above ${prLimitText(cur)}: a Purchase Order will be required.` : `Within ${prLimitText(cur)}: no Purchase Order is needed — the PR goes for signatures.`}`)) return;
-    quotes.forEach(x => { x.status = x === q ? "Accepted" : "Rejected"; });
+    const buyFrom = (q.covers || []).filter(i => prUncovered(pr).includes(i));
+    if (!buyFrom.length) return alert("Every item this quotation covers is already covered by an accepted quotation.");
+    /* not-the-cheapest check, per covered item */
+    const notLowest = buyFrom.some(i => { const l = (q.lines || []).find(x => x.itemIdx === i);
+      const mine = l ? prNum(l.qty) * prNum(l.unitPrice) + prNum(l.fee) - prNum(l.discount) : Infinity;
+      return mine > itemBest(i); });
+    if (notLowest && !note) return alert("This is not the lowest quotation for some item(s). Please write a selection note explaining the choice.");
+    if (!confirm(`Select ${q.supplier} for item(s) ${buyFrom.map(i => "#" + (i + 1)).join(", ")}?\n\nOther items keep collecting quotations until each item has a selected supplier.`)) return;
+    q.status = "Accepted"; q.covers = buyFrom;
     q.selectionNote = note; q.selectedBy = staff.name; q.selectedAt = new Date().toISOString();
+    const stillOpen = prUncovered(pr);
+    if (stillOpen.length) {
+      prSave(pr, `Quotation ${q.no} selected for item(s) ${buyFrom.map(i => "#" + (i + 1)).join(", ")} — ${q.supplier}. ${stillOpen.length} item(s) still need a quotation.`);
+      nav(here); return;
+    }
+    const needsPo = prAcceptedAll(pr).some(x => prNeedsPo(prQuoteTotal(x), cur));
     pr.needsPo = needsPo; pr.status = needsPo ? "po_prep" : "pr_sign";
-    prSave(pr, `Quotation ${q.no} selected — ${q.supplier}, ${prMoney(total, cur)}. ${needsPo ? "Purchase Order required." : "No Purchase Order needed; PR sent for signatures."}`);
-    if (!needsPo) prNotifyRole(PRX.CHAIN_PR[0], `Purchase Request ${pr.no} (${prMoney(total, cur)}) is waiting for your signature.`, pr);
+    prSave(pr, `Quotation ${q.no} selected — all items covered. ${needsPo ? `Purchase Order(s) required — one per supplier (${prAcceptedAll(pr).length}).` : "No Purchase Order needed; PR sent for signatures."}`);
+    if (!needsPo) prNotifyRole(PRX.CHAIN_PR[0], `Purchase Request ${pr.no} (${prMoney(prTotal(pr), cur)}) is waiting for your signature.`, pr);
     nav(here);
   }));
 
-  /* purchase order */
-  const pf = $ams("#prPoForm", root);
-  if (pf) {
-    const sub = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-    const pcalc = () => { $ams("#prPoTotal", pf).value = prMoney(sub + prNum(pf.tax.value) + prNum(pf.deliveryFee.value) - prNum(pf.discount.value), cur); };
+  /* purchase orders — one form per supplier awaiting a PO */
+  $$ams(".pr-poform", root).forEach(pf => {
+    const q = quotes.find(x => x.id === pf.dataset.q);
+    if (!q) return;
+    const qls = prQLines(q);
+    const zone = $ams("[data-mergezone]", pf);
+    const syncMerge = () => {
+      if (!zone) return;
+      zone.innerHTML = $$ams("[data-mpr]:checked", pf).map(cb => {
+        const c = amsGetPr(cb.dataset.mpr); if (!c) return "";
+        return `<table class="tbl pr-edit" style="margin-top:8px"><thead><tr><th colspan="4">${escA(c.no)} — ${escA(c.requester?.name || "")} (merged into this PO)</th></tr>
+          <tr><th>Item / service</th><th>Qty</th><th>Unit</th><th>Unit price (${cur})</th></tr></thead><tbody>
+          ${(c.items || []).map((it, ix) => `<tr><td><b>${escA(it.desc)}</b></td><td>${it.qty}</td><td>${escA(it.uom)}</td>
+            <td><input type="number" min="0" step="any" data-mp="${c.id}|${ix}" value="${escA(it.unitCost ?? "")}"></td></tr>`).join("")}</tbody></table>`;
+      }).join("");
+    };
+    pf.addEventListener("change", e => { if (e.target.matches("[data-mpr]")) syncMerge(); });
+    const sub = qls.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+    const pcalc = () => {
+      const mAdd = $$ams("[data-mp]", pf).reduce((s, inp) => { const prc = amsGetPr(inp.dataset.mp.split("|")[0]); const it = prc?.items?.[+inp.dataset.mp.split("|")[1]]; return s + prNum(it?.qty) * prNum(inp.value); }, 0);
+      $ams(".prPoTotal", pf).value = prMoney(sub + mAdd + prNum(pf.tax.value) + prNum(pf.deliveryFee.value) - prNum(pf.discount.value), cur);
+    };
     pf.addEventListener("input", pcalc); pcalc();
     pf.addEventListener("submit", (e) => {
       e.preventDefault();
       const v = n => pf[n].value.trim();
-      pr.po = { no: prNextNo("PO", p => p.po?.no), date: new Date().toISOString(), rfqNo: acc.no,
+      /* merged-in items from other requests, priced on this PO */
+      const mlines = [], mergedChildren = [];
+      $$ams("[data-mpr]:checked", pf).forEach(cb => {
+        const c = amsGetPr(cb.dataset.mpr); if (!c) return;
+        mergedChildren.push(c);
+        (c.items || []).forEach((it, ix) => mlines.push({ src: { prId: c.id, prNo: c.no }, desc: it.desc, spec: "", uom: it.uom,
+          qty: prNum(it.qty), unitPrice: prNum($ams(`[data-mp="${c.id}|${ix}"]`, pf)?.value ?? it.unitCost), note: it.note || "" }));
+      });
+      const po = { id: amsUid("po"), no: prNextNo("PO", p => prPos(p).map(x => x.no).join(" ")), date: new Date().toISOString(), rfqNo: q.no, quoteId: q.id,
         buyer: { name: v("bName"), address: v("bAddress"), phone: v("bPhone"), email: v("bEmail"), requestDate: v("bDate") },
         supplier: { name: v("sName"), address: v("sAddress"), phone: v("sPhone"), email: v("sEmail"), delivery: v("sDelivery") },
         shipTo: { area: v("rArea"), name: v("rName"), address: v("rAddress"), phone: v("rPhone"), email: v("rEmail"), incoterms: v("incoterms") },
-        notes: lines.map((_, i) => $ams(`[data-pon="${i}"]`, pf).value.trim()),
+        lines: qls.map(l => ({ desc: l.desc, spec: l.spec || "", uom: l.uom, qty: prNum(l.qty), unitPrice: prNum(l.unitPrice), note: "" })).concat(mlines),
+        notes: qls.map((_, i) => $ams(`[data-pon="${i}"]`, pf).value.trim()).concat(mlines.map(() => "")),
         tax: prNum(v("tax")), deliveryFee: prNum(v("deliveryFee")), discount: prNum(v("discount")),
         terms: v("terms"), note: v("note"), preparedBy: staff.name, sigs: {} };
-      pr.status = "po_sign";
-      prSave(pr, `Purchase Order ${pr.po.no} issued — ${pr.po.supplier.name}, ${prMoney(prPoTotals(pr).total, cur)}`, { title: "PO issued", desc: `${pr.no} → ${pr.po.no}` });
-      prNotifyRole(PRX.CHAIN_PO[0], `Purchase Order ${pr.po.no} (${prMoney(prPoTotals(pr).total, cur)}) is waiting for your signature.`, pr);
+      pos.push(po);
+      const allDone = prAcceptedAll(pr).every(x => pos.some(p => p.quoteId === x.id));
+      if (allDone) pr.status = "po_sign";
+      prSave(pr, `Purchase Order ${po.no} issued — ${po.supplier.name}, ${prMoney(prPoTotals(pr, po).total, cur)}${mlines.length ? ` · includes items from ${mergedChildren.map(c => c.no).join(", ")}` : ""}${allDone ? "" : " · more PO(s) to prepare"}`,
+        { title: "PO issued", desc: `${pr.no} → ${po.no}` });
+      mergedChildren.forEach(c => {
+        c.mergedInto = { prId: pr.id, prNo: pr.no, poNo: po.no };
+        c.mergedLines = mlines.filter(l => l.src.prId === c.id);
+        c.status = "merged";
+        prSave(c, `Merged into shared Purchase Order ${po.no} on ${pr.no}`, { title: "PR merged into shared PO", desc: `${c.no} → ${po.no}` });
+        prNotifyRequester(`Your purchase request ${c.no} was merged into shared Purchase Order ${po.no} (${pr.no}) — it is now awaiting signatures.`, c);
+      });
+      if (allDone) prNotifyRole(PRX.CHAIN_PO[0], `Purchase Order ${po.no} (${prMoney(prPoTotals(pr, po).total, cur)}) is waiting for your signature.`, pr);
       nav(here);
     });
-  }
+  });
   $ams("#prSupForm", root)?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = e.target; $ams("button", f).disabled = true;
+    const f = e.target, po = pos.find(p => p.id === f.dataset.po) || pendingPo;
+    if (!po) return;
+    $ams("button", f).disabled = true;
     const files = await prUpload(f.files, "proc/po");
     if (!files.length) { $ams("button", f).disabled = false; return alert("The signed copy could not be saved. Please try again."); }
-    pr.po.sigs.supplier = { name: f.name.value.trim(), title: pr.po.supplier.name, at: new Date(f.date.value + "T12:00:00").toISOString(), recordedBy: staff.name };
-    pr.po.supplierFiles = files; pr.status = "purchase";
-    prSave(pr, `Supplier signature recorded (${pr.po.sigs.supplier.name}) — PO fully signed`, { title: "PO approved", desc: `${pr.po.no} · ${prMoney(prTotal(pr), cur)}` });
-    prNotifyRequester(`Purchase Order ${pr.po.no} for your request ${pr.no} is fully signed. Procurement will purchase the item(s).`, pr);
+    po.sigs.supplier = { name: f.name.value.trim(), title: po.supplier.name, at: new Date(f.date.value + "T12:00:00").toISOString(), recordedBy: staff.name };
+    po.supplierFiles = files;
+    if (prAllPoSigned(pr)) {
+      pr.status = "purchase";
+      prSave(pr, `Supplier signature recorded on ${po.no} (${po.sigs.supplier.name}) — all POs fully signed`, { title: "PO approved", desc: `${po.no} · ${prMoney(prPoTotals(pr, po).total, cur)}` });
+      prNotifyRequester(`Purchase Order ${po.no} for your request ${pr.no} is fully signed. Procurement will purchase the item(s).`, pr);
+    } else {
+      prSave(pr, `Supplier signature recorded on ${po.no} (${po.sigs.supplier.name}) — PO fully signed`);
+      const np = prPendingPo(pr), nr = np ? PRX.CHAIN_PO.find(r => !np.sigs?.[r]) : null;
+      if (np && nr) (nr === "supplier" ? prNotifyProc(`${np.no} is signed by KII — please obtain the supplier's signature.`, pr) : prNotifyRole(nr, `Purchase Order ${np.no} is waiting for your signature.`, pr));
+    }
     nav(here);
   });
 
@@ -750,9 +931,12 @@ function viewPr(el) {
 }
 
 /* ============ printable documents on KII letterhead: PR · RFQ · PO · Reception & Control ============ */
-function prPrint(kind, pr, quoteId) {
+function prPrint(kind, pr, quoteId, poId) {
   const cur = pr.currency, e = escA, d = v => v ? amsFmtDate(v) : "—", m = n => prMoney(n, cur);
-  const lines = prLines(pr), acc = prAccepted(pr), po = pr.po, pt = prPoTotals(pr);
+  const lines = prLines(pr), acc = prAccepted(pr), accs = prAcceptedAll(pr);
+  const po = poId ? prPos(pr).find(x => x.id === poId) : prPos(pr)[0];
+  const pt = prPoTotals(pr, po);
+  const poLines = po?.lines || lines;
   const sig = (label, s, fallbackName) => `<div class="sg"><div class="sg-line">${s ? `<span class="sg-name">${e(s.name)}</span>` : ""}</div>
     <b>${e(label)}</b><div>${e(s?.name || fallbackName || "")}${s?.title && s.title !== label ? " · " + e(s.title) : ""}${s?.onBehalf ? " (on behalf)" : ""}</div>
     <div>Date: ${s ? (s.recordedBy ? amsFmtDate(s.at) : amsFmtDateTime(s.at)) : "______________"}</div>${s && !s.recordedBy ? '<div class="sg-e">Electronically signed</div>' : s?.recordedBy ? `<div class="sg-e">Signed copy on file · recorded by ${e(s.recordedBy)}</div>` : ""}</div>`;
@@ -771,11 +955,14 @@ function prPrint(kind, pr, quoteId) {
       <h2>Type of Request</h2>
       <div class="types">${PRX.TYPES.map(t => `<span><i>${pr.type === t ? "☑" : "☐"}</i> ${t}${t === "Other" ? `: ${pr.type === "Other" ? `<u>${e(pr.typeOther)}</u>` : "__________"}` : ""}</span>`).join("")}</div>
       <h2>Request Detail</h2>
+      <table class="kv"><tbody><tr><th>Purpose of the Request</th><td>${e(pr.purpose || "—")}</td></tr></tbody></table>
       <table class="it"><thead><tr><th>#</th><th>Item / Service Description</th><th>Quantity</th><th>Unit</th><th>Estimate Cost</th><th>Estimate Total Cost</th><th>Note</th></tr></thead><tbody>
         ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td>${e(it.desc)}</td><td>${it.qty}</td><td>${e(it.uom)}</td><td>${m(it.unitCost)}</td><td>${m(it.qty * it.unitCost)}</td><td>${e(it.note || "")}</td></tr>`).join("")}
         </tbody><tfoot><tr><td colspan="5" class="r">Estimate Total Cost</td><td colspan="2"><b>${m(prEstTotal(pr))}</b></td></tr></tfoot></table>
       <div class="note"><b>Note:</b> ${e(pr.note || "—")}</div>
-      ${acc ? `<div class="note"><b>Selected quotation:</b> ${e(acc.no)} — ${e(acc.supplier)}, ${m(prQuoteTotal(acc))}. ${pr.needsPo ? `Purchase Order ${e(po?.no || "to be issued")} required (above ${prLimitText(cur)}).` : `No Purchase Order required (within ${prLimitText(cur)}).`}</div>` : ""}
+      ${accs.length ? accs.map(q => `<div class="note"><b>Selected quotation:</b> ${e(q.no)} — ${e(q.supplier)}, ${m(prQuoteTotal(q))} (items ${(q.covers || []).map(i => "#" + (i + 1)).join(", ")})${prPos(pr).find(p => p.quoteId === q.id) ? ` → Purchase Order ${e(prPos(pr).find(p => p.quoteId === q.id).no)}` : ""}</div>`).join("")
+        + `<div class="note">${pr.needsPo ? `Purchase Order(s) required (above ${prLimitText(cur)}).` : `No Purchase Order required (within ${prLimitText(cur)}).`}</div>` : ""}
+      ${pr.hold ? `<div class="note"><b>ON HOLD:</b> ${e(pr.hold.reason)} — held by ${e(pr.hold.by)} on ${d(pr.hold.at)}.</div>` : ""}
       <h2>E-Signatures</h2>
       <div class="sgs">${prPrSigList(pr).map(([l, s]) => sig(l, s)).join("")}</div>
       ${pr.needsPo ? `<div class="fine">For purchases above ${prLimitText(cur)} the management approvals are given on the Purchase Order and shown here for reference.</div>` : ""}`;
@@ -807,20 +994,20 @@ function prPrint(kind, pr, quoteId) {
     body = `
       <table class="kv two"><tbody>
         <tr><th>PO Number</th><td><b>${e(po.no)}</b></td><th>Date</th><td>${d(po.date)}</td></tr>
-        <tr><th>Reference RFQ</th><td>${e(po.rfqNo)}</td><th>Reference PR</th><td>${e(pr.no)}</td></tr></tbody></table>
+        <tr><th>Reference RFQ</th><td>${e(po.rfqNo)}</td><th>Reference PR</th><td>${e([pr.no].concat((po.lines || []).filter(l => l.src).map(l => l.src.prNo)).join(", "))}</td></tr></tbody></table>
       <div class="cols">
         ${box("Buyer Information", [["Buyer Name", e(po.buyer.name)], ["Buyer Address", e(po.buyer.address)], ["Contact Number", e(po.buyer.phone)], ["Email Address", e(po.buyer.email)], ["Date of Request", d(po.buyer.requestDate)]])}
         ${box("Supplier Information", [["Supplier Name", e(po.supplier.name)], ["Supplier Address", e(po.supplier.address)], ["Contact Number", e(po.supplier.phone)], ["Email Address", e(po.supplier.email)], ["Expected Delivery Date", d(po.supplier.delivery)]])}</div>
       ${box("Ship To", [["Receiving Area Name", e(po.shipTo.area)], ["Receiver Name", e(po.shipTo.name)], ["Receiver Address", e(po.shipTo.address)], ["Contact Number", e(po.shipTo.phone)], ["Email Address", e(po.shipTo.email)], ["Incoterms", e(po.shipTo.incoterms)]])}
       <h2>Item / Services Information</h2>
       <table class="it"><thead><tr><th>Item No</th><th>Item / Services Name</th><th>Detail &amp; Specification</th><th>Unit of Measure</th><th>Quantity</th><th>Unit Price (${cur})</th><th>Total (${cur})</th><th>Note</th></tr></thead><tbody>
-        ${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${e(l.desc)}</td><td>${e(l.spec || "")}</td><td>${e(l.uom)}</td><td>${l.qty}</td><td>${m(l.unitPrice)}</td><td>${m(l.qty * l.unitPrice)}</td><td>${e(po.notes?.[i] || "")}</td></tr>`).join("")}</tbody></table>
+        ${poLines.map((l, i) => `<tr><td>${i + 1}</td><td>${e(l.desc)}${l.src ? `<div style="font-size:.72rem;color:#64748b">for request ${e(l.src.prNo)}</div>` : ""}</td><td>${e(l.spec || "")}</td><td>${e(l.uom)}</td><td>${l.qty}</td><td>${m(l.unitPrice)}</td><td>${m(l.qty * l.unitPrice)}</td><td>${e(po.notes?.[i] || l.note || "")}</td></tr>`).join("")}</tbody></table>
       <div class="cols">
         <div><h2>Terms and Conditions</h2><div class="note pre">${e(po.terms || "—")}</div><h2>Additional Note</h2><div class="note pre">${e(po.note || "—")}</div></div>
         <table class="kv tot"><tbody><tr><th>Total</th><td>${m(pt.sub)}</td></tr><tr><th>Taxes</th><td>${m(pt.tax)}</td></tr><tr><th>Delivery Fee</th><td>${m(pt.fee)}</td></tr>
           <tr><th>Discount</th><td>− ${m(pt.disc)}</td></tr><tr class="g"><th>Total After Discount</th><td>${m(pt.total)}</td></tr></tbody></table></div>
       <h2>Approval &amp; Authentication</h2>
-      <div class="sgs">${prPoSigList(pr).map(([l, s]) => sig(l, s, l === "Supplier" ? po.supplier.name : "")).join("")}</div>`;
+      <div class="sgs">${PRX.CHAIN_PO.map(r => [PRX.SIGNERS[r], po.sigs?.[r]]).map(([l, s]) => sig(l, s, l === "Supplier" ? po.supplier.name : "")).join("")}</div>`;
   } else {
     const rc = pr.receipt;
     title = "Reception & Control Form"; no = po?.no || pr.no;

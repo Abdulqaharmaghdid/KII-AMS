@@ -958,6 +958,12 @@ tr.kpi-sub td { font-size: .82rem; }
 .pr-edit td { padding: 6px 6px; vertical-align: middle; } .pr-edit tfoot td { border-top: 2px solid #e5eaf0; padding-top: 10px; }
 .pr-lt { font-weight: 700; white-space: nowrap; }
 .pr-x { border: 0; background: #fee2e2; color: #dc2626; width: 24px; height: 24px; border-radius: 6px; cursor: pointer; font-size: 1rem; line-height: 1; vertical-align: middle; }
+.pr-merge { display: grid; gap: 5px; margin-top: 6px; }
+.pr-mergel { display: flex; gap: 8px; align-items: flex-start; font-size: .83rem; font-weight: 400; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; background: #fff; }
+.pr-mergel input { width: auto; margin-top: 2px; }
+.pr-mergel:has(input:checked) { border-color: #166e4a; background: #f0f9f4; }
+.pr-issued { display: flex; gap: 7px; flex-wrap: wrap; margin: 4px 0 10px; }
+.pr-poform h4 { color: #0a2c1e; }
 .pr-types { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .pr-types label { display: flex; align-items: center; gap: 7px; padding: 8px 14px; border: 1px solid #dfe5ec; border-radius: 9px; font-size: .84rem; cursor: pointer; }
 .pr-types label:has(input:checked) { border-color: var(--g-accent, #22a06b); background: #ecfdf5; font-weight: 600; }
