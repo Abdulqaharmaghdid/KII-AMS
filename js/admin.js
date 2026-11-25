@@ -4280,6 +4280,10 @@ document.addEventListener("click", (e) => {
    so the sidebar and top bar never reload or flash. */
 function nav(url) { history.pushState(null, "", url); route(); }
 function route() {
+  /* keep the scroll position when the route only changes parameters of the
+     same view (dashboard phase/unit/date toggles, filters, in-place refreshes);
+     a real change of view or record still starts at the top */
+  const prevY = window.scrollY || 0, prevView = view, prevId = applicantId;
   readRoute();
   $$ams("#amsNav a").forEach(a => a.classList.toggle("active",
     a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
@@ -4297,8 +4301,14 @@ function route() {
   } else {
     (ROUTES[view] || viewDashboard)(content);
   }
-  (typeof requestAnimationFrame === "function" ? requestAnimationFrame : f => setTimeout(f, 0))(() => { content.style.opacity = "1"; });
-  if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+  const sameTarget = view === prevView && applicantId === prevId;
+  if (!sameTarget && typeof window.scrollTo === "function") window.scrollTo(0, 0);
+  (typeof requestAnimationFrame === "function" ? requestAnimationFrame : f => setTimeout(f, 0))(() => {
+    content.style.opacity = "1";
+    /* scroll anchoring re-adjusts scrollY when the content is replaced, so the
+       same-view restore must run after the new layout, not before it */
+    if (sameTarget && typeof window.scrollTo === "function") window.scrollTo(0, prevY);
+  });
 }
 /* intercept links that stay inside the staff portal */
 document.addEventListener("click", (e) => {
