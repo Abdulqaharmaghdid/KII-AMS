@@ -80,6 +80,61 @@ const setDateVal = (inp, iso) => {
   inp.value = iso || "";
 };
 
+/* resolve a stored attendee value to a display name — staff are stored by email */
+const attLabel = (v) => {
+  const s = amsGetStaff().find(x => String(x.email).toLowerCase() === String(v).toLowerCase());
+  return s ? s.name : v;
+};
+
+/* attendee picker — dropdown of org staff + free external entries, serialized
+   to a hidden input[name=attendees] as a comma-separated list */
+const ATT_PICKER_HTML = `<div class="att-picker"><div class="att-chips"></div>
+  <input class="att-input" placeholder="Search staff or type an external email / name…" autocomplete="off">
+  <input type="hidden" name="attendees"><div class="att-drop hidden"></div></div>`;
+function initAttPicker(wrap) {
+  if (!wrap || wrap._att) return wrap && wrap._att;
+  const input = wrap.querySelector(".att-input"), hidden = wrap.querySelector("input[name=attendees]"),
+    chips = wrap.querySelector(".att-chips"), drop = wrap.querySelector(".att-drop");
+  let vals = (hidden.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+  const sync = () => { hidden.value = vals.join(", "); };
+  const render = () => {
+    chips.innerHTML = vals.map((v, i) => {
+      const sm = amsGetStaff().find(x => String(x.email).toLowerCase() === v.toLowerCase());
+      return `<span class="att-chip ${sm ? "att-staff" : "att-ext"}" title="${escA(sm ? sm.email : v)}">${escA(sm ? sm.name : v)}<button type="button" data-i="${i}">×</button></span>`;
+    }).join("");
+    chips.querySelectorAll("button").forEach(b => b.onclick = () => { vals.splice(+b.dataset.i, 1); sync(); render(); });
+  };
+  const add = v => {
+    v = (v || "").trim();
+    if (v && !vals.some(x => x.toLowerCase() === v.toLowerCase())) { vals.push(v); sync(); render(); }
+    input.value = ""; drop.classList.add("hidden");
+  };
+  const openDrop = () => {
+    const q = input.value.trim().toLowerCase();
+    const opts = amsGetStaff().filter(s => s.active !== false &&
+      !vals.some(v => String(s.email).toLowerCase() === v.toLowerCase()) &&
+      (!q || String(s.name).toLowerCase().includes(q) || String(s.email).toLowerCase().includes(q) || String(s.title || s.roleLabel || "").toLowerCase().includes(q)));
+    drop.innerHTML =
+      (opts.slice(0, 8).map(s =>
+        `<button type="button" class="att-opt" data-v="${escA(s.email)}"><b>${escA(s.name)}</b><span>${escA(s.email)}${s.title || s.roleLabel ? " · " + escA(s.title || s.roleLabel) : ""}</span></button>`).join("")
+        || (q ? "" : '<div class="att-empty">No staff available</div>'))
+      + (q ? `<button type="button" class="att-opt att-ext-opt" data-v="${escA(input.value.trim())}">＋ Add external “${escA(input.value.trim())}”</button>` : "");
+    drop.classList.remove("hidden");
+    drop.querySelectorAll(".att-opt").forEach(b => b.onclick = () => add(b.dataset.v));
+  };
+  input.addEventListener("input", openDrop);
+  input.addEventListener("focus", openDrop);
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); if (input.value.trim()) add(input.value); }
+    else if (e.key === "Backspace" && !input.value && vals.length) { vals.pop(); sync(); render(); }
+    else if (e.key === "Escape") drop.classList.add("hidden");
+  });
+  wrap.addEventListener("focusout", e => { if (!wrap.contains(e.relatedTarget)) drop.classList.add("hidden"); });
+  render();
+  wrap._att = { set: v => { vals = (v || []).slice(); sync(); render(); }, get: () => vals.slice() };
+  return wrap._att;
+}
+
 /* typo-tolerant search — "abdlqhar" still finds "Abdulqahar" (handles dropped/swapped letters) */
 const normS = (s) => String(s ?? "").toLowerCase().normalize("NFD")
   .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -1093,7 +1148,7 @@ function tabMeetings(a, body) {
           <div><label>Mode</label><select name="mode"><option>In-person</option><option>Online</option><option>Hybrid</option></select></div>
           <div><label>Meeting link (Meet / Zoom / Teams)</label><input name="link" type="url" placeholder="https://meet.google.com/…"></div>
           <div><label>Location</label><input name="location" placeholder="KII Office, Erbil"></div>
-          <div><label>Attendees (emails or names)</label><input name="attendees" placeholder="sara@kii.org, applicant@mail.com"></div>
+          <div><label>Attendees — staff or external people</label>${ATT_PICKER_HTML}</div>
           <div data-edit-only class="hidden"><label>Reason for rescheduling <span class="sub2">(required if the date or time changes)</span></label><input name="reason" placeholder="e.g. applicant asked to move the meeting"></div>
         </div>
         <label>Agenda (one item per line)</label><textarea name="agenda" rows="3"></textarea>
@@ -1118,7 +1173,7 @@ function tabMeetings(a, body) {
           ${m.mode ? `<div><div class="md-k">Mode</div>${escA(m.mode)}</div>` : ""}
           ${m.link ? `<div><div class="md-k">Link</div><a href="${escA(m.link)}" target="_blank" class="meet-join">Join meeting ↗</a></div>` : ""}
           ${m.location ? `<div><div class="md-k">Location</div>${escA(m.location)}</div>` : ""}
-          ${(m.attendees || []).length ? `<div class="md-full"><div class="md-k">Attendees</div><div class="md-chips">${m.attendees.map(x => `<span class="chip">${escA(x)}</span>`).join("")}</div></div>` : ""}
+          ${(m.attendees || []).length ? `<div class="md-full"><div class="md-k">Attendees</div><div class="md-chips">${m.attendees.map(x => `<span class="chip" title="${escA(x)}">${escA(attLabel(x))}</span>`).join("")}</div></div>` : ""}
           ${(m.attachments || []).length ? `<div class="md-full"><div class="md-k">Attachments</div>${m.attachments.map(f => f.fileId ? `<a href="#" class="view-upload md-file" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">📎 ${escA(f.name)}</a>` : "").join("")}</div>` : ""}
         </div>
         ${m.mom ? `<div class="mom-box"><div class="md-k">Minutes of Meeting — ${amsFmtDate(m.mom.at)} by ${escA(m.mom.by)}</div>
@@ -1129,6 +1184,7 @@ function tabMeetings(a, body) {
     </div>`;
   const tg = $ams("#toggleMeetForm", body);
   if (tg) tg.addEventListener("click", () => $ams("#meetFormWrap", body).classList.toggle("hidden"));
+  $$ams(".att-picker", body).forEach(initAttPicker);
   $$ams(".meet-row", body).forEach(r => r.addEventListener("click", (e) => {
     if (e.target.closest("a,button")) return;
     $ams(`[data-mrow="${r.dataset.mid}"]`, body)?.classList.toggle("hidden");
@@ -1146,6 +1202,7 @@ function tabMeetings(a, body) {
     $ams("#cancelMeetEdit", body)?.classList.add("hidden");
     $$ams("[data-edit-only]", body).forEach(d => d.classList.add("hidden"));
     f?.reset();
+    f?.querySelector(".att-picker")?._att.set([]);
   };
   $$ams("[data-medit]", body).forEach(b => b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1155,7 +1212,7 @@ function tabMeetings(a, body) {
     f.title.value = m.title; setDateVal(f.date, m.date || "");
     f.timeStart.value = m.timeStart || ""; f.timeEnd.value = m.timeEnd || "";
     f.mode.value = m.mode || "In-person"; f.link.value = m.link || ""; f.location.value = m.location || "";
-    f.attendees.value = (m.attendees || []).join(", ");
+    f.querySelector(".att-picker")._att.set(m.attendees || []);
     f.agenda.value = (m.agenda || []).join("\n"); f.reason.value = "";
     $ams("#meetSubmitBtn", body).textContent = "Save changes";
     $ams("#cancelMeetEdit", body).classList.remove("hidden");
@@ -2586,7 +2643,7 @@ function viewMeetings(el) {
         <div><div class="md-k">Date & time</div>${amsFmtDate(m.date)}${m.timeStart ? " · " + escA(m.timeStart) : ""}${m.timeEnd ? " – " + escA(m.timeEnd) : ""}</div>
         ${m.link ? `<div><div class="md-k">Meeting link</div><a href="${escA(m.link)}" target="_blank" class="meet-join">Join meeting ↗</a><div class="sub2">${escA(m.link)}</div></div>` : ""}
         ${m.location ? `<div><div class="md-k">Location</div>${escA(m.location)}</div>` : ""}
-        ${(m.attendees || []).length ? `<div class="md-full"><div class="md-k">Attendees (${m.attendees.length})</div><div class="md-chips">${m.attendees.map(x => `<span class="chip">${escA(x)}</span>`).join("")}</div></div>` : ""}
+        ${(m.attendees || []).length ? `<div class="md-full"><div class="md-k">Attendees (${m.attendees.length})</div><div class="md-chips">${m.attendees.map(x => `<span class="chip" title="${escA(x)}">${escA(attLabel(x))}</span>`).join("")}</div></div>` : ""}
         ${(m.agenda || []).length ? `<div class="md-full"><div class="md-k">Agenda</div><ol class="md-list">${m.agenda.map(x => `<li>${escA(x)}</li>`).join("")}</ol></div>` : ""}
         ${(m.attachments || []).length ? `<div class="md-full"><div class="md-k">Attachments</div>${m.attachments.map(f => f.fileId ? `<a href="#" class="view-upload md-file" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">📎 ${escA(f.name)}</a>` : `<span class="md-file">📎 ${escA(f.name)}</span>`).join("")}</div>` : ""}
       </div>
@@ -2635,7 +2692,7 @@ function viewMeetings(el) {
           <div><label>Mode</label><select name="mode"><option>In-person</option><option>Online</option><option>Hybrid</option></select></div>
           <div><label>Meeting link (Google Meet / Zoom / Teams)</label><input name="link" type="url" placeholder="https://meet.google.com/…"></div>
           <div><label>Location / room</label><input name="location" placeholder="KII Office, Erbil — Room 2"></div>
-          <div><label>Attendees — emails or names (comma-separated)</label><input name="attendees" placeholder="sara@kii.org, omar@kii.org"></div>
+          <div><label>Attendees — staff or external people</label>${ATT_PICKER_HTML}</div>
           <div><label>Attachments (agenda docs, etc.)</label><input type="file" name="files" multiple></div>
           <div style="grid-column:1/-1"><label>Agenda (one item per line)</label><textarea name="agenda" rows="3"></textarea></div>
         </div>
@@ -2667,6 +2724,7 @@ function viewMeetings(el) {
   $ams("#cancelMeet", el)?.addEventListener("click", () => mcard.classList.add("hidden"));
   const scopeSel = $ams('#meetForm select[name=scope]', el);
   scopeSel?.addEventListener("change", () => $ams("#meetAppRow", el).classList.toggle("hidden", scopeSel.value !== "applicant"));
+  $$ams(".att-picker", el).forEach(initAttPicker);
 
   /* calendar day click → open form with that date */
   $$ams(".cal-cell.cal-click", el).forEach(c => c.addEventListener("click", (e) => {
@@ -2749,7 +2807,7 @@ function viewMeetings(el) {
       <div><label>Mode</label><select name="mode">${["In-person", "Online", "Hybrid"].map(x => `<option ${x === m.mode ? "selected" : ""}>${x}</option>`).join("")}</select></div>
       <div><label>Meeting link</label><input name="link" type="url" value="${escA(m.link || "")}"></div>
       <div><label>Location</label><input name="location" value="${escA(m.location || "")}"></div>
-      <div><label>Attendees — add or remove people</label><input name="attendees" value="${escA((m.attendees || []).join(", "))}"></div>
+      <div><label>Attendees — add or remove people</label>${ATT_PICKER_HTML.replace('name="attendees"', `name="attendees" value="${escA((m.attendees || []).join(", "))}"`)}</div>
       <div style="grid-column:1/-1"><label>Agenda (one item per line)</label><textarea name="agenda" rows="2">${escA((m.agenda || []).join("\n"))}</textarea></div>
       <div style="grid-column:1/-1"><label>Reason — required if the date or time changes</label><input name="reason" placeholder="e.g. applicant asked to move the meeting"></div>
       </div>
@@ -2758,6 +2816,7 @@ function viewMeetings(el) {
         <button class="abtn ghost sm" type="button" data-mecancel>Cancel</button>
       </div>`;
     b.closest(".md-actions").after(form);
+    initAttPicker(form.querySelector(".att-picker"));
     form.querySelector("[data-mecancel]").addEventListener("click", () => form.remove());
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
