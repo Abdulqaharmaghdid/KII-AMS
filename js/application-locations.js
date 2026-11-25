@@ -10,18 +10,25 @@
  * Postal codes identify post offices, not whole cities; applicants may override them.
  */
 window.KIILocations = (() => {
-  const normalize = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const normalize = value => String(value || "").normalize("NFD")
+    .replace(/[\u0300-\u036f\u0640\u064b-\u0655]/g, "")
+    .replace(/ك/g, "ک").replace(/ي/g, "ی").toLowerCase().trim();
   const aliases = {
     Erbil: ["Hawler", "Hewler", "Arbil", "هەولێر", "أربيل"],
-    Duhok: ["Dohuk", "Dahuk", "دهۆک", "دهوك"],
+    Duhok: ["Dohuk", "Dahuk", "Dihok", "دهۆک", "دهوك"],
     Sulaimani: ["Sulaymaniyah", "Sulaymaniya", "As Sulaymaniyah", "Slemani", "Sulaimaniya", "سلێمانی", "السليمانية"],
     Halabja: ["Halabjah", "Halabha", "Helebce", "هەڵەبجە", "حلبجة"],
     Kirkuk: ["Kerkuk", "Karkuk", "کەرکووک", "كركوك"],
     Basra: ["Basrah", "Al Basrah", "البصرة"],
     Mosul: ["Al Mawsil", "الموصل"], Baghdad: ["Bagdad", "بغداد"],
-    Koya: ["Koysinjaq", "Koy Sanjaq"], Ranya: ["Rania", "Raniyah"],
+    Koya: ["Koysinjaq", "Koy Sanjaq", "Koysinceq"], Ranya: ["Rania", "Raniyah", "Rānyah"],
     Akre: ["Aqrah"], Kalar: ["Kelar"],
-    Dukan: ["Dokan"], Darbandikhan: ["Darbandihkan"]
+    Dukan: ["Dokan"], Darbandikhan: ["Darbandihkan", "Derbendîxan"],
+    Zakho: ["Zaxo"], Semel: ["Sumayl", "Simele"], Taza: ["Tāzah Khūrmātū"],
+    Shaqlawa: ["Shaqlāwah"], Rawanduz: ["Ṟuwandiz"], Qaladiza: ["Qeładizê"],
+    Chamchamal: ["Jamjamāl"], Penjwen: ["Baynjiwayn"], Bahirka: ["Baḥarkah"],
+    Harir: ["Ḩarir"], Pirmam: ["Pīrmām"], "Tuz Khurmatu": ["Ţūz Khūrmātū"],
+    Khalifan: ["Khalīfān"]
   };
   const iraqiCities = [
     "Erbil", "Duhok", "Sulaimani", "Halabja", "Kirkuk", "Baghdad", "Basra", "Mosul",
@@ -159,6 +166,13 @@ window.KIILocations = (() => {
     ]
   };
   const byCountry = new Map();
+  /* Labels resolve by stored "country city" — no catalogue download needed for read-only views. */
+  function cityLabel(country, city) {
+    const lang = window.KIII?.lang() || "en";
+    if (country === "Iraq") return window.KIII?.t(city) || city;
+    if (lang === "en") return city;
+    return window.KIICityLabels?.[country + " " + city]?.[lang === "ku" ? 0 : 1] || city;
+  }
   const countryNames = {
     "Czechia": "Czech Republic", "Türkiye": "Turkey", "Côte d'Ivoire": "Ivory Coast",
     "Congo Republic": "Congo", "Republic of the Congo": "Congo",
@@ -171,7 +185,7 @@ window.KIILocations = (() => {
   };
   function canonicalCity(country, city) {
     if (country !== "Iraq") return city;
-    return iraqiCities.find(name => normalize(name) === normalize(city) ||
+    return Object.keys(aliases).concat(iraqiCities).find(name => normalize(name) === normalize(city) ||
       (aliases[name] || []).some(alias => normalize(alias) === normalize(city))) || city;
   }
   function csvColumns(line) {
@@ -193,7 +207,7 @@ window.KIILocations = (() => {
   }).then(csv => {
     for (const line of csv.split(/\r?\n/).slice(1)) {
       if (!line) continue;
-      const [name, originalCountry, , subcountry] = csvColumns(line);
+      const [name, originalCountry, subcountry] = csvColumns(line);
       const country = countryNames[originalCountry] || originalCountry;
       if (!country || !name) continue;
       if (!byCountry.has(country)) byCountry.set(country, new Set());
@@ -201,7 +215,7 @@ window.KIILocations = (() => {
       byCountry.get(country).add(city);
       if (country === "Iraq") {
         const gov = regionOfSub[subcountry] || townToRegion[normalize(city)];
-        if (gov && iraqRegions[gov] && !iraqRegions[gov].includes(city)) iraqRegions[gov].push(city);
+        if (gov && gov !== city && iraqRegions[gov] && !iraqRegions[gov].includes(city)) iraqRegions[gov].push(city);
       }
     }
     const iraq = byCountry.get("Iraq") || new Set();
@@ -225,7 +239,7 @@ window.KIILocations = (() => {
   };
   return {
     get ready() { return load(); },
-    normalize, universities, canonicalCity, iraqRegions, iraqMain, townRegions, mainCities, towns, governorateOf, institutions,
+    normalize, universities, canonicalCity, cityLabel, iraqRegions, iraqMain, townRegions, mainCities, towns, governorateOf, institutions,
     countries: () => [...new Set([...COUNTRIES, ...byCountry.keys()])].sort((a, b) => a.localeCompare(b)),
     cities: country => [...(byCountry.get(country) || [])].sort((a, b) => a.localeCompare(b)),
     postal: (country, city) => country === "Iraq" ? postcodes[canonicalCity(country, city)] || "" : "",

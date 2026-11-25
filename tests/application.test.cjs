@@ -15,6 +15,7 @@ function page(html, query = "") {
   new vm.Script(read("js/common.js") + ";window.KII = KII;").runInContext(dom.getInternalVMContext());
   dom.window.fetch = async () => ({ ok: true, text: async () => read("js/world-cities.csv") });
   dom.window.eval(read("js/i18n.js"));
+  dom.window.eval(read("js/city-labels.js"));
   dom.window.eval(read("js/application-locations.js"));
   return dom;
 }
@@ -57,6 +58,21 @@ if (require.main === module && !process.argv.includes("--browser")) (async () =>
   check(form.application.id === "idea-a", "URL selects exact idea, independent of account selection");
   check(w.KII.getApplications(user.email).length === 2, "Same email holds two ideas");
   const section = id => form.schema.find(s => s.id === id);
+  form.render("innovation");
+  const titleControl = body.querySelector('[data-key="title"]');
+  titleControl.value = "A draft not yet saved";
+  for (const lang of ["ku", "ar", "en", "ar", "ku"]) {
+    doc.querySelector(`.lang-btn[data-l="${lang}"]`).click();
+    check(body.querySelector('[data-key="title"]') === titleControl && titleControl.value === "A draft not yet saved", "Live switching leaves the draft input intact");
+    check(doc.documentElement.dir === (lang === "en" ? "ltr" : "rtl") && w.localStorage.getItem("kii_lang_" + user.email) === lang, "Direction and account preference match the last click");
+    const choice = body.querySelector('option[value="Technology"]');
+    check(choice && choice.textContent === ({ ku: "تەکنەلۆژیا", ar: "التقنية", en: "Technology" })[lang], `${lang}: sector has localized text and canonical value`);
+    await form.persist();
+    const answers = w.KII.getApplication(user.email, "idea-a").reviewSections.find(s => s.id === "innovation").answers;
+    check(answers.some(a => a.label === "Sector" && a.value === "Technology"), `${lang}: staff report retains English label and choice`);
+  }
+  w.KIII.setLang("en");
+  form.render("instruction");
   const errors = (id, value) => form.validate(section(id).fields, value);
   for (const [id, value] of Object.entries(data)) check(!errors(id, value).length, `${id}: ${errors(id, value).join("; ")}`);
   check(section("instruction").fields.length === 1, "Instruction step has only the terms agreement");
@@ -147,6 +163,22 @@ if (require.main === module && !process.argv.includes("--browser")) (async () =>
     control.dispatchEvent(new w.Event("change", { bubbles: true }));
   }
   form.render("personal");
+  for (const lang of ["ku", "ar"]) {
+    w.KIII.setLang(lang);
+    const choices = [...w.KIILocations.countries(), ...w.KIILocations.mainCities(),
+      ...w.KIILocations.townRegions.flatMap(g => w.KIILocations.towns(g)),
+      ...Object.values(w.KIILocations.universities).flat()];
+    const untranslated = choices.filter(n => !/\p{Script=Arabic}/u.test(w.KIII.t(n)));
+    check(!untranslated.length, `${lang} missing location labels: ${untranslated.join(", ")}`);
+    const town = body.querySelector('[data-key="town"]');
+    set("town", w.KIII.t("Shaqlawa"));
+    await form.collect();
+    check(form.application.data.personal.town === "Shaqlawa" && town.value === w.KIII.t("Shaqlawa"), "Town shows localized text but collects canonical value");
+    check(body.querySelector('[data-key="postal"]').value === "44005", "Localized town selection retains postal lookup");
+  }
+  check(w.KIILocations.cityLabel("Japan", "Tokyo") === "طوكيو", "International city uses its Arabic name");
+  w.KIII.setLang("en");
+  check(body.querySelector('[data-key="town"]').value === "Shaqlawa", "Language change updates chosen town without losing it");
   const dobInput = body.querySelector('[data-field="birthDate"] input');
   check(dobInput?.classList.contains("kii-date") && dobInput.placeholder === "dd-mm-yyyy", "Date of birth uses the calendar picker");
   dobInput._dp.set("2004-02-29");

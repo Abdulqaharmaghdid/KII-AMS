@@ -1,8 +1,10 @@
+const KIII = window.KIII || { t: s => s, lang: () => "en", translatePage: () => {}, mountSwitcher: () => {} };
 /* ===== Auth logic: signup + login ===== */
 
 function showAlert(msg, ok = false) {
   const a = document.getElementById("alert");
-  a.textContent = msg;
+  a.dataset.i18n = msg;
+  a.textContent = KIII.t(msg);
   a.className = "alert " + (ok ? "alert-ok" : "alert-error");
   a.classList.remove("hidden");
 }
@@ -21,7 +23,15 @@ if (signupForm) {
 
   /* country / province / town (two-level for Iraq, same as the application form) */
   const countryEl = document.getElementById("country"), provEl = document.getElementById("province"), townEl = document.getElementById("town"), townField = document.getElementById("townField");
-  function fill(el, list, placeholder) { el.innerHTML = `<option value="">${placeholder}</option>` + list.map(o => `<option>${o}</option>`).join(""); }
+  function fill(el, list, placeholder) {
+    const option = (key, value) => {
+      const city = el === provEl && value && countryEl.value !== "Iraq";
+      const item = new Option(city ? KIILocations.cityLabel(countryEl.value, key) : KIII.t(key), value);
+      if (!city && KIII.STR?.[key]) item.dataset.i18n = key;
+      return item;
+    };
+    el.replaceChildren(option(placeholder, ""), ...list.map(o => option(o, o)));
+  }
   KIILocations.ready.then(() => {
     fill(countryEl, KIILocations.countries(), "Select country"); countryEl.value = "Iraq"; refreshProvince();
   }).catch(() => { fill(countryEl, ["Iraq"], "Select country"); countryEl.value = "Iraq"; });
@@ -30,6 +40,11 @@ if (signupForm) {
     townField.hidden = true;
   }
   countryEl.addEventListener("change", refreshProvince);
+  window.addEventListener("kii:language", () => {
+    if (countryEl.value !== "Iraq") for (const option of provEl.options) {
+      if (option.value) option.textContent = KIILocations.cityLabel(countryEl.value, option.value);
+    }
+  });
   provEl.addEventListener("change", () => {
     const show = countryEl.value === "Iraq" && KIILocations.townRegions.includes(provEl.value);
     townField.hidden = !show; if (show) fill(townEl, KIILocations.towns(provEl.value), "Select town / district"); else townEl.value = "";
@@ -124,7 +139,7 @@ if (loginForm) {
       return;
     }
     const mins = KII.isLocked(email);
-    if (mins) return showAlert(`Too many failed attempts. Please try again in ${mins} minute(s).`);
+    if (mins) return showAlert(KIII.t("Too many failed attempts. Please try again in {0} minute(s).").replace("{0}", mins));
     const user = KII.findUser(email);
     if (!user || !KII.checkPassword(user, password)) {
       KII.recordFail(email);

@@ -415,7 +415,7 @@ if (user) {
     for (const fl of picked) {
       const fid = amsUid("f");
       if (await KII.saveFile(fid, fl)) files.push({ fileId: fid, name: fl.name, size: fl.size, type: fl.type });
-      else alert(`Could not upload "${fl.name}" — it may be too large, please try again.`);
+      else alert(KIII.t("Could not upload") + ` "${fl.name}" — ` + KIII.t("it may be too large, please try again."));
     }
     btn.disabled = false; btn.textContent = KIII.t("Send");
     if (!rec || (!text && !files.length)) return;
@@ -467,6 +467,24 @@ if (user) {
   document.getElementById("chatBox")?.addEventListener("click", () => app && markChatRead("app:" + recId));
   chatAlert();
 
+  window.addEventListener("kii:language", () => {
+    // Keep the actual response controls (including their FileLists) across a tracker repaint.
+    const formKey = f => f.className + ":" + (f.dataset.task || f.dataset.ms);
+    const drafts = new Map([...document.querySelectorAll(".ms-form, .task-resp-form")].map(f =>
+      [formKey(f), { form: f, open: f.closest("details")?.open }]));
+    render();
+    document.querySelectorAll(".ms-form, .task-resp-form").forEach(f => {
+      const draft = drafts.get(formKey(f));
+      if (!draft) return;
+      const original = draft.form;
+      original.elements.text.placeholder = f.elements.text.placeholder;
+      const button = original.querySelector("button");
+      button.textContent = button.disabled ? KIII.t("Uploading…") : f.querySelector("button").textContent;
+      if (f.closest("details")) f.closest("details").open = draft.open;
+      f.replaceWith(original);
+    });
+    chatAlert();
+  });
   render();
   if (openChat) { // the applicant chose "Open chat" — land on the conversation, already read
     const box = document.getElementById("chatBox");

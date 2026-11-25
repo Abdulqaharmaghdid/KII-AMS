@@ -445,12 +445,12 @@ function fillCountryCodes(el) {
   var validIso = function (iso) { var d = new Date(iso + "T00:00:00"); return !isNaN(d) && iso === d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
   var todayIso = function () { var d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
   var validMonth = function (iso) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(iso || ""); };
-  var toDisplayM = function (iso) { var m = /^(\d{4})-(\d{2})$/.exec(iso || ""); return m ? MONTHS[+m[2] - 1] + " " + m[1] : ""; };
+  var toDisplayM = function (iso) { var m = /^(\d{4})-(\d{2})$/.exec(iso || ""); return m ? ((window.KIII && window.KIII.t) ? window.KIII.t(MONTHS[+m[2] - 1]) : MONTHS[+m[2] - 1]) + " " + m[1] : ""; };
   var parseTextM = function (text) {
     var t = text.trim(), m = /^(\d{1,2})[-/. ](\d{4})$/.exec(t);
     if (m) return m[2] + "-" + pad(+m[1]);
     m = /^(\d{4})[-/. ](\d{1,2})$/.exec(t); if (m) return m[1] + "-" + pad(+m[2]);
-    var i = MONTHS.findIndex(function (n) { return t.toLowerCase().indexOf(n.toLowerCase()) === 0; }), y = /(\d{4})/.exec(t);
+    var i = MONTHS.findIndex(function (n) { return t.toLowerCase().startsWith(n.toLowerCase()) || (window.KIII && t.startsWith(window.KIII.t(n))); }), y = /(\d{4})/.exec(t);
     return i >= 0 && y ? y[1] + "-" + pad(i + 1) : "";
   };
   var openDp = null;
@@ -478,6 +478,7 @@ function fillCountryCodes(el) {
     input.autocomplete = "off"; input.inputMode = "numeric";
     input.classList.add("kii-date");
 
+    var _kt = function (s) { return (window.KIII && window.KIII.t) ? window.KIII.t(s) : s; };
     var view = null, activeCol = null;
     var dp = document.createElement("div");
     dp.className = "kii-dp"; dp.hidden = true;
@@ -486,22 +487,22 @@ function fillCountryCodes(el) {
     dp.innerHTML = monthMode
       ? '<div class="kii-dp-head">' +
         '<button type="button" class="kii-dp-nav dp-prev" aria-label="Previous year">&#8249;</button>' +
-        '<button type="button" class="kii-dp-col" data-col="year"><small>Year</small><b class="dp-year-label"></b></button>' +
+        '<button type="button" class="kii-dp-col" data-col="year"><small data-i18n="Year">' + _kt("Year") + '</small><b class="dp-year-label"></b></button>' +
         '<button type="button" class="kii-dp-nav dp-next" aria-label="Next year">&#8250;</button></div>' +
         '<div class="kii-dp-cal"><div class="kii-dp-grid kii-dp-months" role="grid"></div>' +
-        '<div class="kii-dp-scroll" hidden><div class="kii-dp-scroll-list" tabindex="0"></div><div class="kii-dp-scroll-hint">Scroll or type to find</div></div></div>' +
-        '<div class="kii-dp-foot"><button type="button" data-today>This month</button><button type="button" data-clear>Clear</button></div>'
+        '<div class="kii-dp-scroll" hidden><div class="kii-dp-scroll-list" tabindex="0"></div><div class="kii-dp-scroll-hint" data-i18n="Scroll or type to find">' + _kt("Scroll or type to find") + '</div></div></div>' +
+        '<div class="kii-dp-foot"><button type="button" data-today data-i18n="This month">' + _kt("This month") + '</button><button type="button" data-clear data-i18n="Clear">' + _kt("Clear") + '</button></div>'
       : '<div class="kii-dp-head">' +
       '<button type="button" class="kii-dp-nav dp-prev" aria-label="Previous month">&#8249;</button>' +
-      '<button type="button" class="kii-dp-col" data-col="day"><small>Day</small><b class="dp-day-label"></b></button>' +
-      '<button type="button" class="kii-dp-col" data-col="month"><small>Month</small><b class="dp-month-label"></b></button>' +
-      '<button type="button" class="kii-dp-col" data-col="year"><small>Year</small><b class="dp-year-label"></b></button>' +
+      '<button type="button" class="kii-dp-col" data-col="day"><small data-i18n="Day">' + _kt("Day") + '</small><b class="dp-day-label"></b></button>' +
+      '<button type="button" class="kii-dp-col" data-col="month"><small data-i18n="Month">' + _kt("Month") + '</small><b class="dp-month-label"></b></button>' +
+      '<button type="button" class="kii-dp-col" data-col="year"><small data-i18n="Year">' + _kt("Year") + '</small><b class="dp-year-label"></b></button>' +
       '<button type="button" class="kii-dp-nav dp-next" aria-label="Next month">&#8250;</button></div>' +
       '<div class="kii-dp-cal">' +
-      '<div class="kii-dp-week">' + ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(function (d) { return '<span>' + d + '</span>'; }).join("") + '</div>' +
+      '<div class="kii-dp-week">' + ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(function (d) { return '<span data-i18n="' + d + '">' + _kt(d) + '</span>'; }).join("") + '</div>' +
       '<div class="kii-dp-grid" role="grid"></div>' +
-      '<div class="kii-dp-scroll" hidden><div class="kii-dp-scroll-list" tabindex="0"></div><div class="kii-dp-scroll-hint">Scroll or type to find</div></div></div>' +
-      '<div class="kii-dp-foot"><button type="button" data-today>Today</button><button type="button" data-clear>Clear</button></div>';
+      '<div class="kii-dp-scroll" hidden><div class="kii-dp-scroll-list" tabindex="0"></div><div class="kii-dp-scroll-hint" data-i18n="Scroll or type to find">' + _kt("Scroll or type to find") + '</div></div></div>' +
+      '<div class="kii-dp-foot"><button type="button" data-today data-i18n="Today">' + _kt("Today") + '</button><button type="button" data-clear data-i18n="Clear">' + _kt("Clear") + '</button></div>';
     document.body.appendChild(dp);
     var grid = dp.querySelector(".kii-dp-grid"), scrollBox = dp.querySelector(".kii-dp-scroll"),
       scrollList = dp.querySelector(".kii-dp-scroll-list"),
@@ -514,13 +515,13 @@ function fillCountryCodes(el) {
         var nowM = todayIso().slice(0, 7), mCells = [];
         for (var i = 0; i < 12; i++) {
           var mi = view.y + "-" + pad(i + 1);
-          mCells.push('<button type="button" class="kii-dp-month' + (mi === sel ? " sel" : "") + (mi === nowM ? " today" : "") + '" data-m="' + i + '"' + (mi < min || mi > max ? " disabled" : "") + '>' + MONTHS[i].slice(0, 3) + '</button>');
+          mCells.push('<button type="button" class="kii-dp-month' + (mi === sel ? " sel" : "") + (mi === nowM ? " today" : "") + '" data-m="' + i + '"' + (mi < min || mi > max ? " disabled" : "") + '>' + _kt(MONTHS[i]).slice(0, 3) + '</button>');
         }
         grid.innerHTML = mCells.join("");
         return;
       }
       dayLbl.textContent = sel ? +sel.slice(8, 10) : "–";
-      monthLbl.textContent = MONTHS[view.m].slice(0, 3);
+      monthLbl.textContent = _kt(MONTHS[view.m]).slice(0, 3);
       yearLbl.textContent = view.y;
       var first = new Date(view.y, view.m, 1), today = todayIso(), cells = [];
       for (var i = 0; i < first.getDay(); i++) cells.push('<button type="button" class="kii-dp-day empty" disabled></button>');
@@ -535,7 +536,7 @@ function fillCountryCodes(el) {
     /* scrollable column lists: year / month / day — click to pick, type to jump */
     function colItems(col) {
       if (col === "year") return Array.from({ length: yearB - yearA + 1 }, function (_, i) { return { v: yearA + i, label: String(yearA + i) }; });
-      if (col === "month") return MONTHS.map(function (m, i) { return { v: i, label: m }; });
+      if (col === "month") return MONTHS.map(function (m, i) { return { v: i, label: _kt(m) }; });
       var days = new Date(view.y, view.m + 1, 0).getDate();
       return Array.from({ length: days }, function (_, i) { return { v: i + 1, label: String(i + 1) }; });
     }
@@ -638,6 +639,12 @@ function fillCountryCodes(el) {
     return input._dp;
   }
 
+  window.addEventListener("kii:language", function () {
+    if (openDp) openDp();
+    document.querySelectorAll("input.kii-date[data-iso]").forEach(function (input) {
+      if (input.dataset.iso) input._dp?.refresh();
+    });
+  });
   window.KIIDatePicker = attach;
   if (window.KII && !KII.datePicker) KII.datePicker = attach;
   /* auto-attach: every native date input and every .kii-date field gets the calendar */

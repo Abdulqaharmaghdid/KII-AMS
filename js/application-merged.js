@@ -380,63 +380,65 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
   const fLabel = (f, d) => typeof f.label === "function" ? f.label(d) : f.label;
   const required = (f, d) => typeof f.required === "function" ? f.required(d) : f.required;
   const options = (f, d) => typeof f.options === "function" ? f.options(d) : f.options || [];
+  const searchLabel = (f, d, value) => f.key === "city" ? KIILocations.cityLabel(d.country, value) : KIII.t(value);
   function validate(fields, d = {}, prefix = "") {
     const errors = [];
     for (const f of fields) {
       if (!visible(f, d)) continue;
       const value = f.type === "file" ? asFiles(d.files?.[f.key]) : d[f.key];
       const label = prefix + KIII.t(fLabel(f, d));
+      const issue = (key, ...args) => errors.push(label + ": " + KIII.t(key).replace(/\{(\d+)\}/g, (_, i) => args[i]));
       const empty = value == null || (typeof value === "string" && !value.trim()) || value === false || (Array.isArray(value) && !value.length);
-      if (required(f, d) && empty) { errors.push(label + " is required."); continue; }
+      if (required(f, d) && empty) { errors.push(label + " " + KIII.t("is required.")); continue; }
       if (empty) continue;
       if (f.type === "repeat") {
-        if (!Array.isArray(value)) { errors.push(label + ": invalid rows."); continue; }
-        if (value.length > f.maxRows) errors.push(`${label}: maximum ${f.maxRows} rows.`);
-        value.forEach((row, i) => errors.push(...validate(f.fields, row, `${label}, row ${i + 1} — `)));
+        if (!Array.isArray(value)) { issue("invalid rows."); continue; }
+        if (value.length > f.maxRows) issue("maximum {0} rows.", f.maxRows);
+        value.forEach((row, i) => errors.push(...validate(f.fields, row, `${label}, ${KIII.t("row")} ${i + 1} — `)));
         continue;
       }
       if (f.type === "file") {
-        if (value.length > f.maxCount) errors.push(`${label}: maximum ${f.maxCount} file(s).`);
+        if (value.length > f.maxCount) issue("maximum {0} file(s).", f.maxCount);
         for (const file of value) {
-          if (!f.extensions.includes(String(file.name || "").split(".").pop().toLowerCase())) errors.push(`${label}: accepted formats are ${f.extensions.join(", ")}.`);
-          if (!file.fileId || file.tooLarge) errors.push(`${label}: upload is unavailable; please upload the file again.`);
-          if (file.size > f.maxMB * 1024 * 1024) errors.push(`${label}: each file must be ${f.maxMB} MB or smaller.`);
-          if (f.seconds && (!Number.isFinite(file.duration) || file.duration > f.seconds || file.duration <= 0)) errors.push(`${label}: upload a playable video of ${f.seconds} seconds or less. Open this step to verify an existing video.`);
+          if (!f.extensions.includes(String(file.name || "").split(".").pop().toLowerCase())) issue("accepted formats are {0}.", f.extensions.join(", "));
+          if (!file.fileId || file.tooLarge) issue("upload is unavailable; please upload the file again.");
+          if (file.size > f.maxMB * 1024 * 1024) issue("each file must be {0} MB or smaller.", f.maxMB);
+          if (f.seconds && (!Number.isFinite(file.duration) || file.duration > f.seconds || file.duration <= 0)) errors.push(`${label}: ${KIII.t("upload a playable video of")} ${f.seconds} ${KIII.t("seconds or less. Open this step to verify an existing video.")}`);
         }
         continue;
       }
-      if ((f.type === "select" || (f.type === "search" && !f.freeWhen?.(d))) && !options(f, d).includes(value)) errors.push(label + ": choose a listed option.");
+      if ((f.type === "select" || (f.type === "search" && !f.freeWhen?.(d))) && !options(f, d).includes(value)) issue("choose a listed option.");
       if (f.type === "checks") {
-        if (!Array.isArray(value) || value.some(v => !options(f, d).includes(v))) errors.push(label + ": choose listed options.");
-        else if (f.maxSelect && value.length > f.maxSelect) errors.push(`${label}: choose up to ${f.maxSelect}.`);
+        if (!Array.isArray(value) || value.some(v => !options(f, d).includes(v))) issue("choose listed options.");
+        else if (f.maxSelect && value.length > f.maxSelect) issue("choose up to {0}.", f.maxSelect);
         continue;
       }
       if (f.type === "multitext") {
         const items = Array.isArray(value) ? value : (value ? [String(value)] : []);
         for (const item of items) {
-          if (f.max && item.length > f.max) errors.push(`${label}: maximum ${f.max} characters per entry.`);
-          if (f.urlEach) { try { const u = new URL(item); if (!["http:", "https:"].includes(u.protocol) || !u.hostname.includes(".")) throw Error(); } catch { errors.push(label + ": enter full http:// or https:// links."); break; } }
+          if (f.max && item.length > f.max) issue("maximum {0} characters per entry.", f.max);
+          if (f.urlEach) { try { const u = new URL(item); if (!["http:", "https:"].includes(u.protocol) || !u.hostname.includes(".")) throw Error(); } catch { issue("enter full http:// or https:// links."); break; } }
         }
         continue;
       }
       const length = String(value).trim().length;
-      if (f.min && length < f.min) errors.push(`${label}: enter at least ${f.min} characters (${length} entered).`);
-      if (f.max && length > f.max) errors.push(`${label}: maximum ${f.max} characters.`);
-      if ((f.type === "email" || f.type === "emailparts") && !validEmail(value)) errors.push(label + ": enter a valid email address.");
-      if (f.key === "postal" && (d.country === "Iraq" ? !/^\d{5}$/.test(value) : !/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(value))) errors.push(label + (d.country === "Iraq" ? ": enter five digits for Iraq." : ": use letters, digits, spaces or hyphens."));
+      if (f.min && length < f.min) issue("enter at least {0} characters ({1} entered).", f.min, length);
+      if (f.max && length > f.max) issue("maximum {0} characters.", f.max);
+      if ((f.type === "email" || f.type === "emailparts") && !validEmail(value)) issue("enter a valid email address.");
+      if (f.key === "postal" && (d.country === "Iraq" ? !/^\d{5}$/.test(value) : !/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(value))) issue(d.country === "Iraq" ? "enter five digits for Iraq." : "use letters, digits, spaces or hyphens.");
       if (f.type === "url") {
         try { const url = new URL(value); if (!["http:", "https:"].includes(url.protocol) || !url.hostname.includes(".")) throw Error(); }
-        catch { errors.push(label + ": enter a full http:// or https:// URL."); }
+        catch { issue("enter a full http:// or https:// URL."); }
       }
-      if (f.type === "digits" && !/^\d+$/.test(value)) errors.push(label + ": use digits only.");
-      if (f.key === "phone" && (f.type === "digits" || f.type === "phoneparts") && (digits(d.phoneCode + value).length < 7 || digits(d.phoneCode + value).length > 15)) errors.push(label + ": use a valid number (7–15 digits including country code).");
-      if (f.type === "phone" && !/^\+\d{7,15}$/.test(value)) errors.push(label + ": use + followed by 7–15 digits, including country code.");
-      if (["date", "dob"].includes(f.type) && (!validDate(value) || (f.past && value > today()) || (f.type === "dob" && value >= today()))) errors.push(label + ": enter a valid date" + (f.past || f.type === "dob" ? " in the past." : "."));
-      if (f.type === "month" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) errors.push(label + ": enter a valid month and year.");
-      if (f.type === "number" && (!Number.isFinite(Number(value)) || Number(value) < (f.minValue ?? 0))) errors.push(`${label}: enter a number of at least ${f.minValue ?? 0}.`);
+      if (f.type === "digits" && !/^\d+$/.test(value)) issue("use digits only.");
+      if (f.key === "phone" && (f.type === "digits" || f.type === "phoneparts") && (digits(d.phoneCode + value).length < 7 || digits(d.phoneCode + value).length > 15)) issue("use a valid number (7–15 digits including country code).");
+      if (f.type === "phone" && !/^\+\d{7,15}$/.test(value)) issue("use + followed by 7–15 digits, including country code.");
+      if (["date", "dob"].includes(f.type) && (!validDate(value) || (f.past && value > today()) || (f.type === "dob" && value >= today()))) issue(f.past || f.type === "dob" ? "enter a valid date in the past." : "enter a valid date.");
+      if (f.type === "month" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) issue("enter a valid month and year.");
+      if (f.type === "number" && (!Number.isFinite(Number(value)) || Number(value) < (f.minValue ?? 0))) issue("enter a number of at least {0}.", f.minValue ?? 0);
     }
-    if (d.startYear && d.endYear && !d.currentlyStudying && Number(d.endYear) < Number(d.startYear)) errors.push(prefix + "Study end year cannot be before start year.");
-    if ((d.testMethods || []).includes("Not tested yet") && d.testMethods.length > 1) errors.push("Choose “Not tested yet” alone, or select the tests you performed.");
+    if (d.startYear && d.endYear && !d.currentlyStudying && Number(d.endYear) < Number(d.startYear)) errors.push(prefix + KIII.t("Study end year cannot be before start year."));
+    if ((d.testMethods || []).includes("Not tested yet") && d.testMethods.length > 1) errors.push(KIII.t("Choose “Not tested yet” alone, or select the tests you performed."));
     return errors;
   }
   function validEmail(value) {
@@ -457,12 +459,19 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     }
     return out;
   }
-  function summary(fields, d = {}) {
+  function summary(fields, d = {}, display = false) {
     const answers = fields.filter(f => visible(f, d)).map(f => {
       const value = d[f.key];
-      if (f.type === "file") return { label: KIII.t(f.th || fLabel(f, d)), files: asFiles(d.files?.[f.key]) };
-      if (f.type === "repeat") return { label: KIII.t(fLabel(f, d)), rows: (value || []).map(row => f.rowMap ? f.rowMap(summary(f.fields, row)) : summary(f.fields, row)) };
-      return { label: KIII.t(f.th || fLabel(f, d)), value: f.type === "checkbox" ? (value ? "Yes" : "No") : Array.isArray(value) ? value.join(", ") : String(value ?? "") };
+      const label = f.th || fLabel(f, d);
+      if (f.type === "file") return { label, files: asFiles(d.files?.[f.key]) };
+      if (f.type === "repeat") return { label, rows: (value || []).map(row => {
+        const nested = summary(f.fields, row, display);
+        return f.rowMap ? f.rowMap(nested) : nested;
+      }) };
+      const listedSearch = f.type === "search" && !f.freeWhen?.(d) && options(f, d).includes(value);
+      const translate = display && listedSearch ? s => searchLabel(f, d, s)
+        : display && ["checkbox", "checks", "select"].includes(f.type) ? KIII.t : s => s;
+      return { label, value: f.type === "checkbox" ? translate(value ? "Yes" : "No") : Array.isArray(value) ? value.map(translate).join(", ") : translate(String(value ?? "")) };
     });
     if (fields.some(f => f.key === "requirements") && financial(d)) {
       const cur = d.reqCurrency === "IQD" ? "IQD" : "USD";
@@ -488,10 +497,10 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
         video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url);
         error ? reject(new Error(error)) : resolve(duration);
       };
-      const timer = setTimeout(() => finish("Could not read this video. Please upload a playable MP4."), 15000);
+      const timer = setTimeout(() => finish(KIII.t("Could not read this video. Please upload a playable MP4.")), 15000);
       video.preload = "metadata";
-      video.onloadedmetadata = () => finish(!Number.isFinite(video.duration) || video.duration <= 0 ? "Could not read video duration." : null, video.duration);
-      video.onerror = () => finish("Could not read this video. Please upload a playable MP4.");
+      video.onloadedmetadata = () => finish(!Number.isFinite(video.duration) || video.duration <= 0 ? KIII.t("Could not read video duration.") : null, video.duration);
+      video.onerror = () => finish(KIII.t("Could not read this video. Please upload a playable MP4."));
       video.src = url;
     });
   }
@@ -505,12 +514,12 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     const supported = !!(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== "undefined";
     if (!supported) {
       open?.addEventListener("click", () => showError(
-        "In-browser recording needs camera access on a secure connection. Open the system via http://localhost:8090 (not the network IP) and allow camera/microphone, or upload a video file instead."));
+        KIII.t("In-browser recording needs camera access on a secure connection. Open the system via {0} (not the network IP) and allow camera/microphone, or upload a video file instead.").replace("{0}", location.origin)));
       return;
     }
     let stream = null, recorder = null, chunks = [], tickTimer = null;
     const stopCamera = () => { clearInterval(tickTimer); tickTimer = null; stream?.getTracks().forEach(t => t.stop()); stream = null; };
-    const closePanel = () => { panel.hidden = true; preview.srcObject = null; stopCamera(); timerEl.textContent = ""; toggle.textContent = KIII.t("Start recording"); };
+    const closePanel = () => { panel.hidden = true; preview.srcObject = null; stopCamera(); timerEl.textContent = ""; toggle.dataset.i18n = "Start recording"; toggle.textContent = KIII.t("Start recording"); };
     open.addEventListener("click", async () => {
       if (stream) return closePanel();
       try { stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); }
@@ -536,7 +545,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
         closePanel();
       };
       recorder.start();
-      toggle.textContent = KIII.t("Stop recording");
+      toggle.dataset.i18n = "Stop recording"; toggle.textContent = KIII.t("Stop recording");
       const started = Date.now(), limit = f.seconds || 60;
       timerEl.textContent = `0 / ${limit} s`;
       tickTimer = setInterval(() => {
@@ -552,7 +561,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
   const body = $("#sectionBody");
   const locked = () => !!app.submitted || app.status === "Withdrawn";
   const errorBox = $("#alert");
-  function showError(message) { errorBox.textContent = message || ""; errorBox.classList.toggle("hidden", !message); if (message) window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function showError(message) { errorBox.textContent = KIII.t(message) || ""; errorBox.classList.toggle("hidden", !message); if (message) window.scrollTo({ top: 0, behavior: "smooth" }); }
   function searchControl(id, value, attributes = "") {
     return `<div class="search-choice">
       <div class="search-entry"><input id="${esc(id)}" ${attributes} type="text" value="${esc(value)}"
@@ -562,7 +571,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       <div class="hint search-status" role="status" aria-live="polite"></div>
     </div>`;
   }
-  function bindSearch(widget, getOptions, free = () => false) {
+  function bindSearch(widget, getOptions, free, label) {
     const input = $("input", widget), toggle = $(".search-toggle", widget), list = $(".search-options", widget);
     const status = $(".search-status", widget);
     let index = -1, shown = [], filtering = false;
@@ -570,8 +579,12 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       list.hidden = true; input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-activedescendant"); status.textContent = ""; index = -1;
     }
+    function displayChoice(value) {
+      input.dataset.choice = value;
+      input.value = label(value);
+    }
     function choose(value) {
-      input.value = value; close();
+      displayChoice(value); close();
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
       close(); input.focus();
@@ -579,25 +592,28 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     function show(filter = false) {
       if (input.disabled || free()) return close();
       filtering = filter;
-      const matches = getOptions().filter(value => !filter || KIILocations.matches(value, input.value));
+      const matches = getOptions().filter(value => !filter || KIILocations.matches(value, input.value) || KIILocations.matches(label(value), input.value));
       shown = matches.slice(0, 100); index = -1;
       list.replaceChildren();
       shown.forEach((value, i) => {
         const option = document.createElement("div");
         option.id = list.id + "-" + i; option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false"); option.textContent = value;
+        option.setAttribute("aria-selected", "false"); option.textContent = label(value);
         option.addEventListener("mousedown", e => e.preventDefault());
         option.addEventListener("click", () => choose(value));
         list.appendChild(option);
       });
       list.hidden = false; input.setAttribute("aria-expanded", "true");
       input.removeAttribute("aria-activedescendant");
-      status.textContent = matches.length > 100 ? "Showing the first 100 matches. Type more to narrow the choices."
-        : !matches.length ? "No matching choices. Check the spelling or select a different location." : "";
+      status.textContent = matches.length > 100 ? KIII.t("Showing the first 100 matches. Type more to narrow the choices.")
+        : !matches.length ? KIII.t("No matching choices. Check the spelling or select a different location.") : "";
     }
     input.addEventListener("focus", () => show());
     input.addEventListener("click", () => { if (list.hidden) show(); });
-    input.addEventListener("input", () => show(true));
+    input.addEventListener("input", () => {
+      if (input.dataset.choice && input.value !== label(input.dataset.choice)) delete input.dataset.choice;
+      show(true);
+    });
     input.addEventListener("blur", close);
     toggle.addEventListener("mousedown", e => e.preventDefault());
     toggle.addEventListener("click", () => {
@@ -620,10 +636,13 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       }
       if (e.key === "Tab") close();
     });
+    widget.displayChoice = displayChoice;
+    if (!free() && input.value && getOptions().includes(input.value)) displayChoice(input.value);
     widget.refreshChoices = () => {
+      if (!free() && input.dataset.choice) input.value = label(input.dataset.choice);
       toggle.hidden = free();
       input.setAttribute("role", free() ? "textbox" : "combobox");
-      input.placeholder = free() ? "Enter institution name" : "Type to search or select";
+      input.placeholder = KIII.t(free() ? "Enter institution name" : "Type to search or select");
       if (free() || input.disabled) close();
       else if (!list.hidden) show(filtering);
     };
@@ -631,18 +650,19 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
   }
   const chipSummary = (f, chosen) => (chosen.length
     ? chosen.map(o => `<span class="choice-chip">${f.icons?.[o] ? `<span aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(KIII.t(o))}</span>`).join("")
-    : '<span class="hint">Select goals…</span>') + '<span class="search-toggle" aria-hidden="true">&#9662;</span>';
+    : '<span class="hint">' + KIII.t("Select goals…") + '</span>') + '<span class="search-toggle" aria-hidden="true">&#9662;</span>';
+  const caption = key => `<span data-i18n="${esc(key)}">${esc(KIII.t(key))}</span>`;
   function controls(f, d, path) {
     const value = d[f.key] ?? f.default ?? "";
     const id = "f-" + path.replaceAll(".", "-");
     const common = `id="${esc(id)}" data-key="${f.key}" ${f.max ? `maxlength="${f.max}"` : ""}`;
     if (f.type === "search") return searchControl(id, value, `data-key="${f.key}"`);
     if (f.type === "textarea") return `<textarea ${common} rows="4">${esc(value)}</textarea><div class="hint char-meter">${String(value).length}${f.max ? " / " + f.max : ""} ${KIII.t("characters")}${f.min ? " · " + KIII.t("minimum") + " " + f.min : ""}</div>`;
-    if (f.type === "select") return `<select ${common}><option value="">${KIII.t("Select…")}</option>${options(f, d).map(o => `<option value="${esc(o)}" ${value === o ? "selected" : ""}>${esc(KIII.t(o))}</option>`).join("")}</select>`;
-    if (f.type === "checkbox") return `<label class="checkbox-line"><input ${common} type="checkbox" ${value ? "checked" : ""}> ${esc(KIII.t(fLabel(f, d)))}${required(f, d) ? ' <span class="req">*</span>' : ""}</label>`;
+    if (f.type === "select") return `<select ${common}><option data-i18n="Select…" value="">${KIII.t("Select…")}</option>${options(f, d).map(o => `<option data-i18n="${esc(o)}" value="${esc(o)}" ${value === o ? "selected" : ""}>${esc(KIII.t(o))}</option>`).join("")}</select>`;
+    if (f.type === "checkbox") return `<label class="checkbox-line"><input ${common} type="checkbox" ${value ? "checked" : ""}> ${caption(fLabel(f, d))}${required(f, d) ? ' <span class="req">*</span>' : ""}</label>`;
     if (f.type === "checks") {
       const chosen = Array.isArray(value) ? value : [];
-      const list = `<div id="${id}" class="merged-choices${f.dropdown ? " merged-dropdown-list" : ""}">${options(f, d).map((o, i) => `<label class="checkbox-line"><input data-key="${f.key}" type="checkbox" value="${esc(o)}" ${chosen.includes(o) ? "checked" : ""}><span>${f.icons?.[o] ? `<span class="choice-icon" aria-hidden="true">${f.icons[o]}</span> ` : ""}${esc(KIII.t(o))}${f.descriptions ? `<small class="hint">${esc(KIII.t(f.descriptions[i]))}</small>` : ""}</span></label>`).join("")}</div>`;
+      const list = `<div id="${id}" class="merged-choices${f.dropdown ? " merged-dropdown-list" : ""}">${options(f, d).map((o, i) => `<label class="checkbox-line"><input data-key="${f.key}" type="checkbox" value="${esc(o)}" ${chosen.includes(o) ? "checked" : ""}><span>${f.icons?.[o] ? `<span class="choice-icon" aria-hidden="true">${f.icons[o]}</span> ` : ""}${caption(o)}${f.descriptions ? `<small class="hint">${caption(f.descriptions[i])}</small>` : ""}</span></label>`).join("")}</div>`;
       const cap = f.maxSelect ? `<div class="hint choice-count">Choose up to ${f.maxSelect}. Selected: ${chosen.length} of ${f.maxSelect}.</div>` : "";
       if (!f.dropdown) return list + cap;
       return `<details class="merged-dropdown"><summary class="merged-dropdown-summary">${chipSummary(f, chosen)}</summary>${list}</details>${cap}`;
@@ -651,7 +671,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       return `<input ${common} type="text" class="kii-date" data-iso="${esc(value)}" placeholder="dd-mm-yyyy" autocomplete="off">`;
     }
     if (f.type === "month") {
-      return `<input ${common} type="text" class="kii-date" data-iso="${esc(value)}" placeholder="Month YYYY" autocomplete="off">`;
+      return `<input ${common} type="text" class="kii-date" data-iso="${esc(value)}" data-i18n-ph="Month YYYY" placeholder="${KIII.t('Month YYYY')}" autocomplete="off">`;
     }
     if (f.type === "emailparts") {
       const [local = "", domain = ""] = String(value).split("@");
@@ -660,7 +680,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
         <input type="text" data-part="local" placeholder="username" autocomplete="off" value="${esc(custom ? "" : local)}">
         <span class="at">@</span>
         <select data-part="domain">${emailDomains.map(d => `<option ${d === domain ? "selected" : ""}>${d}</option>`).join("")}
-          <option value="__custom" ${custom ? "selected" : ""}>Other domain</option></select>
+          <option data-i18n="Other domain" value="__custom" ${custom ? "selected" : ""}>${KIII.t("Other domain")}</option></select>
         <input type="text" data-part="custom" class="${custom ? "" : "hidden"}" placeholder="name@example.com" value="${esc(custom ? value : "")}">
       </div>`;
     }
@@ -677,25 +697,25 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     if (f.type === "multitext") {
       const items = Array.isArray(value) ? value : (value ? [String(value)] : []);
       return `<div class="multitext">${(items.length ? items : [""]).map(v =>
-        `<div class="multitext-row"><input type="text" data-key="${f.key}" value="${esc(v)}" ${f.max ? `maxlength="${f.max}"` : ""} placeholder="Specify" ${f.urlEach ? 'inputmode="url"' : ""}><button type="button" class="req-del mt-del" aria-label="Remove">\u00d7</button></div>`).join("")}
-        <button type="button" class="req-add mt-add"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(KIII.t(f.addLabel || "Add another"))}</button></div>`;
+        `<div class="multitext-row"><input type="text" data-key="${f.key}" value="${esc(v)}" ${f.max ? `maxlength="${f.max}"` : ""} data-i18n-ph="Specify" placeholder="${KIII.t("Specify")}" ${f.urlEach ? 'inputmode="url"' : ""}><button type="button" class="req-del mt-del" aria-label="Remove">\u00d7</button></div>`).join("")}
+        <button type="button" class="req-add mt-add"><span class="req-add-plus" aria-hidden="true">+</span> ${caption(f.addLabel || "Add another")}</button></div>`;
     }
     if (f.type === "file") {
       const files = asFiles(d.files?.[f.key]);
       return `<input ${common} type="file" accept="${f.extensions.map(e => "." + e).join(",")}" ${f.maxCount > 1 ? "multiple" : ""}>
-        <div class="hint">${f.extensions.join(", ").toUpperCase()} · up to ${f.maxCount} file(s), ${f.maxMB} MB each${f.seconds ? " · maximum " + f.seconds + " seconds" : ""}. New files replace this field’s previous files.</div>
+        <div class="hint">${f.extensions.join(", ").toUpperCase()} · ${KIII.t("up to")} ${f.maxCount} ${KIII.t("file(s)")}, ${f.maxMB} ${KIII.t("MB each")}${f.seconds ? " · " + caption("maximum") + " " + f.seconds + " " + caption("seconds") : ""}. ${caption("New files replace this field’s previous files.")}</div>
         ${f.recordable ? `<div class="record-box">
-          <button type="button" class="btn btn-secondary btn-sm record-open">Record video in browser</button>
+          <button type="button" class="btn btn-secondary btn-sm record-open">${caption("Record video in browser")}</button>
           <div class="record-panel" hidden>
             <video class="record-preview" autoplay muted playsinline></video>
             <div class="record-actions">
-              <button type="button" class="btn btn-primary btn-sm record-toggle">Start recording</button>
+              <button type="button" class="btn btn-primary btn-sm record-toggle">${caption("Start recording")}</button>
               <span class="record-timer" aria-live="polite"></span>
-              <span class="hint">Up to ${f.seconds || 60} seconds — it stops automatically.</span>
+              <span class="hint">${caption("Up to")} ${f.seconds || 60} ${caption("seconds — it stops automatically.")}</span>
             </div>
           </div></div>` : ""}
         <div class="saved-files">${files.map(file => `<div>${file.fileId ? `<button type="button" class="merged-file" data-file="${esc(file.fileId)}" data-name="${esc(file.name)}">${esc(file.name)}</button>` : esc(file.name)}</div>`).join("")}</div>
-        ${files.length ? '<button type="button" class="btn btn-secondary btn-sm clear-upload">Remove saved files</button>' : ""}`;
+        ${files.length ? '<button type="button" class="btn btn-secondary btn-sm clear-upload">' + caption("Remove saved files") + '</button>' : ""}`;
     }
     return `<input ${common} type="${["date", "month", "email", "url", "number"].includes(f.type) ? f.type : "text"}" value="${esc(value)}"
       ${f.type === "digits" ? 'inputmode="numeric" pattern="[0-9]*"' : ""}
@@ -710,10 +730,10 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       wrap._schema = f; wrap._data = d;
       const path = prefix + "." + f.key;
       if (f.type === "repeat") {
-        wrap.innerHTML = `<h3>${esc(KIII.t(fLabel(f, d)))}${required(f, d) ? ' <span class="req">*</span>' : ""}</h3>${f.hint ? `<p class="hint">${esc(KIII.t(f.hint))}</p>` : ""}
-          ${f.table ? `<div class="merged-table"><table class="merged-table-grid"><thead><tr>${f.fields.map(column => `<th scope="col">${esc(column.label)}</th>`).join("")}<th scope="col">Remove</th></tr></thead><tbody class="repeat-rows"></tbody></table></div>` : '<div class="repeat-rows"></div>'}
-          <button type="button" class="req-add add-row"><span class="req-add-plus" aria-hidden="true">+</span> ${esc(KIII.t(f.addLabel || "Add another row"))}</button>
-          ${f.key === "requirements" ? '<div class="detail-row"><b>Requested totals</b><output class="budget-totals"></output></div>' : ""}`;
+        wrap.innerHTML = `<h3>${caption(fLabel(f, d))}${required(f, d) ? ' <span class="req">*</span>' : ""}</h3>${f.hint ? `<p class="hint">${caption(f.hint)}</p>` : ""}
+          ${f.table ? `<div class="merged-table"><table class="merged-table-grid"><thead><tr>${f.fields.map(column => `<th scope="col">${caption(column.label)}</th>`).join("")}<th scope="col">${caption("Remove")}</th></tr></thead><tbody class="repeat-rows"></tbody></table></div>` : '<div class="repeat-rows"></div>'}
+          <button type="button" class="req-add add-row"><span class="req-add-plus" aria-hidden="true">+</span> ${caption(f.addLabel || "Add another row")}</button>
+          ${f.key === "requirements" ? `<div class="detail-row"><b>${caption("Requested totals")}</b><output class="budget-totals"></output></div>` : ""}`;
         const rows = $(".repeat-rows", wrap);
         if (!d[f.key]) d[f.key] = [];
         if (!d[f.key].length && required(f, d)) d[f.key].push({});
@@ -745,14 +765,14 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
         rows.addEventListener("input", syncRows);
         rows.addEventListener("change", syncRows);
       } else {
-        wrap.innerHTML = `${f.type !== "checkbox" ? `<label for="f-${esc(path.replaceAll(".", "-"))}">${esc(KIII.t(fLabel(f, d)))}${f.required ? ` <span class="req" ${required(f, d) ? "" : "hidden"}>*</span>` : ""}</label>` : ""}
-          ${f.hint ? `<p class="hint">${esc(KIII.t(f.hint))}</p>` : ""}${controls(f, d, path)}`;
+        wrap.innerHTML = `${f.type !== "checkbox" ? `<label for="f-${esc(path.replaceAll(".", "-"))}">${caption(fLabel(f, d))}${f.required ? ` <span class="req" ${required(f, d) ? "" : "hidden"}>*</span>` : ""}</label>` : ""}
+          ${f.hint ? `<p class="hint">${caption(f.hint)}</p>` : ""}${controls(f, d, path)}`;
         if (f.type === "multitext") {
           const list = $(".multitext", wrap);
           list.addEventListener("click", e => {
             if (e.target.closest(".mt-add")) {
               const row = document.createElement("div"); row.className = "multitext-row";
-              row.innerHTML = `<input type="text" data-key="${f.key}" ${f.max ? `maxlength="${f.max}"` : ""} placeholder="Specify"><button type="button" class="req-del mt-del" aria-label="Remove">\u00d7</button>`;
+              row.innerHTML = `<input type="text" data-key="${f.key}" ${f.max ? `maxlength="${f.max}"` : ""} data-i18n-ph="Specify" placeholder="${KIII.t("Specify")}"><button type="button" class="req-del mt-del" aria-label="Remove">\u00d7</button>`;
               list.insertBefore(row, e.target.closest(".mt-add"));
               row.querySelector("input").focus();
               row.querySelector("input").dispatchEvent(new Event("input", { bubbles: true }));
@@ -762,7 +782,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
             }
           });
         }
-        if (f.type === "search") bindSearch($(".search-choice", wrap), () => options(f, d), () => !!f.freeWhen?.(d));
+        if (f.type === "search") bindSearch($(".search-choice", wrap), () => options(f, d), () => !!f.freeWhen?.(d), value => searchLabel(f, d, value));
         if (f.type === "dob" || f.type === "date") window.KIIDatePicker?.($("input", wrap), f.type === "dob" || f.past ? { max: today() } : {});
         if (f.type === "month") window.KIIDatePicker?.($("input", wrap), { mode: "month" });
         if (f.type === "emailparts") {
@@ -815,9 +835,12 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
         const input = $("input,select,textarea", wrap);
         let value = input.value.trim();
         if (f.type === "search" && !f.freeWhen?.(d)) {
+          if (input.dataset.choice && value === searchLabel(f, d, input.dataset.choice)) value = input.dataset.choice;
           if (f.key === "city") value = KIILocations.canonicalCity(d.country, value);
-          const match = options(f, d).find(option => KIILocations.normalize(option) === KIILocations.normalize(value));
-          if (match) { value = match; input.value = match; }
+          const normalized = KIILocations.normalize(value);
+          const match = value && options(f, d).find(option => KIILocations.normalize(option) === normalized || KIILocations.normalize(searchLabel(f, d, option)) === normalized);
+          if (match) { value = match; $(".search-choice", wrap).displayChoice(match); }
+          else delete input.dataset.choice;
         }
         d[f.key] = value;
       }
@@ -825,11 +848,12 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     function replace(key, value) {
       const wrap = direct(root, key);
       if (!wrap) return;
-      d[key] = value; $("input", wrap).value = value;
+      d[key] = value; const input = $("input", wrap);
+      delete input.dataset.choice; input.value = value;
     }
     if (fields.some(f => f.key === "city")) {
       if (previousCountry !== d.country) {
-        replace("city", ""); replace("institution", ""); replace("postal", "");
+        replace("city", ""); replace("town", ""); replace("institution", ""); replace("postal", "");
       } else if (previousCity !== d.city) {
         replace("institution", ""); if (d.town) replace("town", "");
         replace("postal", KIILocations.postal(d.country, d.town) || KIILocations.postal(d.country, d.city));
@@ -856,7 +880,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       if (f.type === "select" && typeof f.options === "function") {
         const sel = $("select", wrap), list = options(f, d);
         if (JSON.stringify(Array.from(sel.options).slice(1).map(o => o.value)) !== JSON.stringify(list)) {
-          const previous = d[f.key]; sel.innerHTML = `<option value="">${KIII.t("Select…")}</option>` + list.map(o => `<option value="${esc(o)}">${esc(KIII.t(o))}</option>`).join("");
+          const previous = d[f.key]; sel.innerHTML = `<option data-i18n="Select…" value="">${KIII.t("Select…")}</option>` + list.map(o => `<option data-i18n="${esc(o)}" value="${esc(o)}">${esc(KIII.t(o))}</option>`).join("");
           sel.value = list.includes(previous) ? previous : "";
           d[f.key] = sel.value;
         }
@@ -892,19 +916,19 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       if (f.type !== "file") continue;
       const input = $("input[type=file]", wrap), selected = Array.from(input.files);
       if (selected.length) {
-        if (selected.length > f.maxCount) throw Error(`${f.label}: select up to ${f.maxCount} files.`);
+        if (selected.length > f.maxCount) throw Error(KIII.t(fLabel(f, d)) + ": " + KIII.t("select up to {0} files.").replace("{0}", f.maxCount));
         const uploaded = [];
         try {
           for (const file of selected) {
-            if (!f.extensions.includes(file.name.split(".").pop().toLowerCase())) throw Error(`${f.label}: accepted formats are ${f.extensions.join(", ")}.`);
-            if (file.size > f.maxMB * 1024 * 1024) throw Error(`${f.label}: maximum ${f.maxMB} MB per file.`);
+            if (!f.extensions.includes(file.name.split(".").pop().toLowerCase())) throw Error(KIII.t(fLabel(f, d)) + ": " + KIII.t("accepted formats are {0}.").replace("{0}", f.extensions.join(", ")));
+            if (file.size > f.maxMB * 1024 * 1024) throw Error(KIII.t(fLabel(f, d)) + ": " + KIII.t("maximum {0} MB per file.").replace("{0}", f.maxMB));
             const meta = { name: file.name, type: file.type, size: file.size };
             if (f.seconds) {
               meta.duration = await videoSeconds(file);
-              if (meta.duration > f.seconds) throw Error(`${f.label}: maximum ${f.seconds} seconds.`);
+              if (meta.duration > f.seconds) throw Error(`${KIII.t(f.label)}: ${KIII.t("maximum")} ${f.seconds} ${KIII.t("seconds")}.`);
             }
             meta.fileId = `${user.email}/${app.id || "legacy"}/merged/${crypto.randomUUID()}`;
-            if (!await KII.saveFile(meta.fileId, file)) throw Error(`Could not save ${file.name}. Please free browser storage and try again.`);
+            if (!await KII.saveFile(meta.fileId, file)) throw Error(KIII.t("Could not save {0}. Please free browser storage and try again.").replace("{0}", file.name));
             uploaded.push(meta);
           }
         } catch (error) {
@@ -934,29 +958,29 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     return answers.map(answer => {
       const empty = isEmptyAnswer(answer);
       if (answer.rows) {
-        if (empty) return `<tr class="is-empty"><th scope="row">${esc(answer.label)}</th><td><span class="report-empty">Not provided</span></td></tr>`;
+        if (empty) return `<tr class="is-empty"><th scope="row">${esc(KIII.t(answer.label))}</th><td><span class="report-empty">${KIII.t("Not provided")}</span></td></tr>`;
         const labels = [...new Set(answer.rows.flatMap(row => row.filter(a => !a.files).map(a => a.label)))];
         const width = (100 / (labels.length + 0.4)).toFixed(1);
         const attachments = answer.rows.flatMap((row, i) => row.filter(a => a.files && a.files.length).map(a =>
-          `<div class="report-file"><span class="report-file-tag">Row ${i + 1} · ${esc(a.label)}</span>${a.files.map(f => `${fileLink(f)}<small>${f.size ? (f.size / 1048576).toFixed(2) + " MB" : ""}</small>`).join(" ")}</div>`));
+          `<div class="report-file"><span class="report-file-tag">${KIII.t("Row")} ${i + 1} · ${esc(KIII.t(a.label))}</span>${a.files.map(f => `${fileLink(f)}<small>${f.size ? (f.size / 1048576).toFixed(2) + " MB" : ""}</small>`).join(" ")}</div>`));
         /* repeating answers get the full table width so long column lists stay readable; files are listed under the table */
-        return `<tr class="report-sub"><td colspan="2"><div class="report-sub-head"><span>${esc(answer.label)}</span><span class="report-sub-count">${answer.rows.length} row${answer.rows.length > 1 ? "s" : ""}</span></div>
-          <div class="report-subtable-wrap${labels.length > 4 ? " wide" : ""}"><table class="report-subtable"><thead><tr><th style="width:30px">#</th>${labels.map(l => `<th style="width:${width}%">${esc(l)}</th>`).join("")}</tr></thead><tbody>
+        return `<tr class="report-sub"><td colspan="2"><div class="report-sub-head"><span>${esc(KIII.t(answer.label))}</span><span class="report-sub-count">${answer.rows.length} ${KIII.t(answer.rows.length > 1 ? "rows" : "row")}</span></div>
+          <div class="report-subtable-wrap${labels.length > 4 ? " wide" : ""}"><table class="report-subtable"><thead><tr><th style="width:30px">#</th>${labels.map(l => `<th style="width:${width}%">${esc(KIII.t(l))}</th>`).join("")}</tr></thead><tbody>
           ${answer.rows.map((row, i) => `<tr><td>${i + 1}</td>${labels.map(l => { const a = row.find(x => x.label === l);
             return `<td>${!a || isEmptyAnswer(a) ? '<span class="report-empty">—</span>' : esc(a.value)}</td>`; }).join("")}</tr>`).join("")}
         </tbody></table></div>${attachments.length ? `<div class="report-attachments">${attachments.join("")}</div>` : ""}</td></tr>`;
       }
       const cell = answer.files
-        ? answer.files.map(f => `<div class="report-file"><span class="report-file-tag">Attachment</span>${fileLink(f)}<small>${f.size ? (f.size / 1048576).toFixed(2) + " MB" : ""}${Number.isFinite(f.duration) ? ` · ${Math.round(f.duration)} s` : ""}</small></div>`).join("")
+        ? answer.files.map(f => `<div class="report-file"><span class="report-file-tag">${KIII.t("Attachment")}</span>${fileLink(f)}<small>${f.size ? (f.size / 1048576).toFixed(2) + " MB" : ""}${Number.isFinite(f.duration) ? ` · ${Math.round(f.duration)} s` : ""}</small></div>`).join("")
         : esc(answer.value);
-      return `<tr class="${empty ? "is-empty" : ""}"><th scope="row">${esc(answer.label)}</th><td>${empty ? '<span class="report-empty">Not provided</span>' : cell}</td></tr>`;
+      return `<tr class="${empty ? "is-empty" : ""}"><th scope="row">${esc(KIII.t(answer.label))}</th><td>${empty ? '<span class="report-empty">' + KIII.t("Not provided") + '</span>' : cell}</td></tr>`;
     }).join("");
   }
   function renderReview() {
     const steps = schema.filter(s => s.id !== "review");
     const results = steps.map((s, i) => { const d = app.data[s.id] || {}; return { s, i, d, errors: locked() ? [] : validate(s.fields, d) }; });
     const incomplete = results.filter(r => r.errors.length);
-    const title = app.data.innovation?.title || "Untitled idea";
+    const title = app.data.innovation?.title || KIII.t("Untitled idea");
     const submittedAt = app.resubmittedAt || app.submittedAt;
     body.innerHTML = `
       <div class="report">
@@ -966,20 +990,19 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
             <img id="reportPhoto" class="report-photo hidden" alt="Applicant photograph">
             <div class="report-head-side">
               <div class="report-status ${locked() ? "ok" : incomplete.length ? "warn" : "ok"}">
-                ${locked() ? (app.submitted ? "Submitted" : "Withdrawn") : incomplete.length ? `${incomplete.length} section(s) need attention` : "Ready to submit"}
+                ${locked() ? KIII.t(app.submitted ? "Submitted" : "Withdrawn") : incomplete.length ? `${incomplete.length} ${KIII.t("section(s) need attention")}` : KIII.t("Ready to submit")}
               </div>
-              ${locked() ? `<button type="button" class="report-pdf" id="printReportBtn">Download PDF</button>` : ""}
+              ${locked() ? `<button type="button" class="report-pdf" id="printReportBtn">${KIII.t("Download PDF")}</button>` : ""}
             </div>
           </div>
           <div class="report-head-main">
             <div class="report-kicker">Kurdistan Innovation Institute · Innovation Program</div>
             <h2 class="report-title">${esc(title)}</h2>
-            <div class="report-doc-id">Application Summary Report ${app.applicantCode ? `· <b>${esc(app.applicantCode)}</b>` : ""}</div>
+            <div class="report-doc-id">${KIII.t("Application Summary Report")} ${app.applicantCode ? `· <b>${esc(app.applicantCode)}</b>` : ""}</div>
           </div>
           <dl class="report-meta">
             <div><dt>${KIII.t("Applicant")}</dt><dd>${esc(fullName)}</dd></div>
-            <div><dt>${KIII.t("Sector")}</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join ? app.data.innovation.sectorOther.join(", ") : app.data.innovation?.sectorOther || "Other" : app.data.innovation?.sector || "—")}</dd></div>
-            <div><dt>${KIII.t("Sector")}</dt><dd>${esc(app.data.innovation?.sector === "Other" ? (app.data.innovation?.sectorOther || []).join(", ") : app.data.innovation?.sector || "—")}</dd></div>
+            <div><dt>${KIII.t("Sector")}</dt><dd>${esc(app.data.innovation?.sector === "Other" ? [app.data.innovation.sectorOther].flat().filter(Boolean).join(", ") || KIII.t("Other") : KIII.t(app.data.innovation?.sector || "—"))}</dd></div>
             <div><dt>${KIII.t("Application ID")}</dt><dd>${esc(app.applicantCode || "Pending")}</dd></div>
             <div><dt>${KIII.t("Started")}</dt><dd>${esc(KII.fmtDate(app.startedAt))}</dd></div>
             <div><dt>${KIII.t(app.resubmittedAt ? "Resubmitted" : "Submitted")}</dt><dd>${submittedAt ? esc(KII.fmtDate(submittedAt)) : KIII.t("Not submitted yet")}</dd></div>
@@ -997,13 +1020,13 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
               </div>
             </div>
             ${r.errors.length ? `<ul class="report-issues">${r.errors.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
-            <table class="report-table"><tbody>${answerRows(summary(r.s.fields, r.d))}</tbody></table>
+            <table class="report-table"><tbody>${answerRows(summary(r.s.fields, r.d, true))}</tbody></table>
           </section>`).join("")}
       </div>`;
-    if (locked()) body.insertAdjacentHTML("beforeend", `<div class="alert alert-info">${app.submitted ? "Application submitted. Your answers are locked for review." : "Application withdrawn."}</div>`);
+    if (locked()) body.insertAdjacentHTML("beforeend", `<div class="alert alert-info">${KIII.t(app.submitted ? "Application submitted. Your answers are locked for review." : "Application withdrawn.")}</div>`);
     else {
-      body.insertAdjacentHTML("beforeend", `<div class="report-declare"><label class="checkbox-line"><input type="checkbox" id="confirmAccurate" ${app.declarations?.truth ? "checked" : ""}> I confirm the information is accurate and complete <span class="req">*</span></label>
-        <p class="hint">By submitting, you agree that KII may use this application to assess eligibility and support needs. Your answers will be locked after submission.</p></div>`);
+      body.insertAdjacentHTML("beforeend", `<div class="report-declare"><label class="checkbox-line"><input type="checkbox" id="confirmAccurate" ${app.declarations?.truth ? "checked" : ""}> ${KIII.t("I confirm the information is accurate and complete")} <span class="req">*</span></label>
+        <p class="hint">${KIII.t("By submitting, you agree that KII may use this application to assess eligibility and support needs. Your answers will be locked after submission.")}</p></div>`);
       $("#confirmAccurate").addEventListener("change", () => {
         app.declarations = { truth: $("#confirmAccurate").checked };
         updateSubmit();
@@ -1030,29 +1053,33 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     $("#continueBtn").disabled = locked() || !app.declarations?.truth || KII.deadlinePassed() ||
       schema.some(s => s.id !== "review" && validate(s.fields, app.data[s.id] || {}).length);
   }
-  function render(id) {
-    current = id; app.currentSection = id;
-    const step = schema.find(s => s.id === id), index = schema.indexOf(step);
+  function renderChrome(step) {
+    const index = schema.indexOf(step);
     $("#stepLabel").textContent = `${KIII.t("Step")} ${index + 1} ${KIII.t("of")} ${schema.length}`;
     $("#sectionTitle").textContent = KIII.t(step.title); $("#sectionSub").textContent = KIII.t(step.sub);
     $("#sideApplicant").textContent = fullName + (app.applicantCode ? " \u00b7 " + app.applicantCode : "");
     $("#sideNav").innerHTML = `<li><a href="dashboard.html">${KIII.t("My ideas")}</a></li>` + schema.map(s => `<li><a href="?application=${encodeURIComponent(applicationId)}&s=${s.id}" data-step="${s.id}" class="${s.id === current ? "active" : ""} ${app.completedSections.includes(s.id) ? "done" : ""}"><span class="dot"></span>${esc(KIII.t(s.title))}</a></li>`).join("");
     const doneCount = app.completedSections.length;
     $("#sideProgress").innerHTML = `<div class="side-progress-track"><div class="side-progress-fill" style="width:${Math.round(doneCount / schema.length * 100)}%"></div></div>${doneCount} / ${schema.length} ${KIII.t("steps complete")}`;
+    $("#continueBtn").textContent = KIII.t(current === "review" ? app.submitted ? "Submitted" : app.revisionNote ? "Resubmit application" : "Submit application" : "Continue");
+    $("#saveBtn").hidden = locked(); $("#backBtn").hidden = index === 0;
+  }
+  function render(id) {
+    current = id; app.currentSection = id;
+    const step = schema.find(s => s.id === id);
+    renderChrome(step);
     body.innerHTML = ""; showError("");
-    if (app.revisionNote) body.insertAdjacentHTML("beforeend", `<div class="alert alert-info">KII requested changes: ${esc(app.revisionNote)}</div>`);
+    if (app.revisionNote) body.insertAdjacentHTML("beforeend", `<div class="alert alert-info">${KIII.t("KII requested changes:")} ${esc(app.revisionNote)}</div>`);
     if (current === "review") renderReview();
     else {
       const d = app.data[current] ||= {};
       renderFields(step.fields, d, body, current);
       if (current === "support" && (d.previousMilestones || d.previousFunding)) {
-        body.insertAdjacentHTML("afterbegin", `<div class="alert alert-info">Your previous draft included the following. Please transfer it into the tables below.<br>${esc(d.previousMilestones || "")}<br>${esc(d.previousFunding || "")}</div>`);
+        body.insertAdjacentHTML("afterbegin", `<div class="alert alert-info">${KIII.t("Your previous draft included the following. Please transfer it into the tables below.")}<br>${esc(d.previousMilestones || "")}<br>${esc(d.previousFunding || "")}</div>`);
       }
       $("#continueBtn").disabled = false;
     }
     if (KII.deadlinePassed() && !locked()) showError("The application deadline has passed. You can save a draft, but submissions are closed.");
-    $("#continueBtn").textContent = KIII.t(current === "review" ? app.submitted ? "Submitted" : app.revisionNote ? "Resubmit application" : "Submit application" : "Continue");
-    $("#saveBtn").hidden = locked(); $("#backBtn").hidden = index === 0;
     history.replaceState(null, "", `?application=${encodeURIComponent(applicationId)}&s=${id}`);
     window.scrollTo(0, 0);
   }
@@ -1103,7 +1130,7 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
       if (!app.declarations?.truth) throw Error("Please confirm the information is accurate and complete.");
       if (KII.deadlinePassed()) throw Error("The application deadline has passed.");
       if (schema.some(s => s.id !== "review" && validate(s.fields, app.data[s.id] || {}).length)) throw Error("Please resolve the highlighted fields before submitting.");
-      if (!confirm("Submit this idea? Its answers will be locked for review.")) return;
+      if (!confirm(KIII.t("Submit this idea? Its answers will be locked for review."))) return;
       const previous = JSON.parse(JSON.stringify(app));
       if (app.revisionNote) {
         app.resubmittedAt = new Date().toISOString();
@@ -1130,13 +1157,19 @@ const KIII = window.KIII || { t: s => s, lang: () => "en", rtl: () => false, app
     await persist(); KII.selectApplication(user.email, app.id || "legacy");
     await window.KIIServer?.flush?.(); // draft must reach the server before the dashboard page loads
     if (uploadError) {
-      showError(uploadError + " Your other answers were saved. Fix the upload and click Save & Exit again.");
+      showError(uploadError + " " + KIII.t("Your other answers were saved. Fix the upload and click Save & Exit again."));
       return;
     }
     location.href = "dashboard.html";
   }));
   app.completedSections ||= [];
   if (!locked()) await persist();
+  window.addEventListener("kii:language", () => {
+    const step = schema.find(s => s.id === current);
+    renderChrome(step);
+    if (current === "review") renderReview();
+    else if (!busy) refreshConditions(step.fields, app.data[current], body);
+  });
   KIII.mountSwitcher($("#sideLang"));
   KIII.translatePage();
   render(current);

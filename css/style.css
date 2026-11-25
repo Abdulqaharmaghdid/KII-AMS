@@ -619,7 +619,25 @@ html.kii-fade.kii-out { opacity: 0; transition-duration: .12s; }
 .lang-switch { display:inline-flex; align-items:center; gap:2px; background:rgba(0,0,0,.18);
   border:1px solid rgba(255,255,255,.22); border-radius:9px; padding:3px; }
 .lang-btn { background:transparent; color:rgba(255,255,255,.75); border:0; border-radius:6px;
-  padding:4px 10px; font:600 .74rem/1 inherit; font-family:inherit; cursor:pointer; letter-spacing:.4px; }
+  min-inline-size:36px; min-block-size:32px; padding:4px 8px; font-family:inherit; font-size:.8rem; font-weight:600; cursor:pointer; letter-spacing:.4px; }
+.lang-btn:focus-visible { outline:2px solid #a9e8cc; outline-offset:1px; }
+/* Anchor the picker even when page direction and translated link lengths change. */
+.topbar:has(#langSwitch) { direction:ltr; flex-wrap:wrap; gap:10px; height:auto; min-height:58px; }
+.topbar:has(#langSwitch) nav { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-left:auto; }
+.topbar:has(#langSwitch) nav a { margin:0; }
+#langSwitch { order:1; flex:none; }
+.app-shell:has(#sideLang), .side-brand:has(#sideLang) { direction:ltr; }
+html[dir="rtl"] .app-shell :is(.app-main,.sidebar) { direction:rtl; }
+.side-brand:has(#sideLang) > div { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:680px) {
+  .topbar:has(#langSwitch) { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:10px 14px; }
+  .topbar:has(#langSwitch) nav { display:contents; }
+  .topbar:has(#langSwitch) .brand { grid-column:1; min-width:0; }
+  .topbar:has(#langSwitch) nav a { justify-self:start; }
+  #langSwitch { grid-row:1; grid-column:2; justify-self:end; align-self:start; }
+  .topbar:has(#langSwitch) .brand-txt { display:block; }
+  .form-actions, .form-actions .right { flex-wrap:wrap; }
+}
 .lang-btn:hover { color:#fff; }
 .lang-btn.active { background:#fff; color:#0a2c1e; }
 .page .lang-switch, .page-narrow .lang-switch, .card .lang-switch { background:#eef2f4; border-color:#d7dee2; }
@@ -631,7 +649,14 @@ html.kii-fade.kii-out { opacity: 0; transition-duration: .12s; }
 .side-lang .lang-btn.active { background:#2ea87a; color:#fff; }
 
 /* ---------- RTL ---------- */
-body.rtl { direction:rtl; }
+@font-face {
+  font-family:"KII Noto Arabic";
+  src:url("../asset/fonts/noto-sans-arabic.woff2") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
+body.rtl { direction:rtl; font-family:"KII Noto Arabic","Segoe UI",Tahoma,sans-serif; line-height:1.65; }
+body.rtl :is(button,input,textarea,select,option,.kii-dp) { font-family:inherit; letter-spacing:normal; }
 body.rtl .chat-msg.mine { margin-left:0; margin-right:auto; }
 body.rtl .ms-form textarea, body.rtl .task-resp-form textarea { text-align:right; }
 body.rtl input, body.rtl textarea, body.rtl select { font-family:inherit; }
