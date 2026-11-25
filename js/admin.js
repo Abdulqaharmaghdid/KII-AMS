@@ -56,6 +56,30 @@ const $ams = (s, r = document) => r.querySelector(s);
 const $$ams = (s, r = document) => [...r.querySelectorAll(s)];
 const escA = KII.escapeHtml;
 
+/* the dd-mm-yyyy picker swaps <input type=date> for a text input + hidden ISO twin —
+   read the ISO value / write both halves so the display stays in sync */
+const dateVal = (inp) => {
+  if (!inp) return "";
+  if (inp.type === "date" || inp.type === "hidden") return inp.value;
+  if (inp._dp) {
+    const twin = inp.nextElementSibling;
+    return (twin && twin.type === "hidden") ? twin.value : (inp.dataset.iso || "");
+  }
+  return inp.value || "";
+};
+const setDateVal = (inp, iso) => {
+  if (!inp) return;
+  if (inp.type === "hidden" && inp.previousElementSibling?._dp) return setDateVal(inp.previousElementSibling, iso);
+  if (inp._dp) {
+    if (iso) return inp._dp.set(iso);
+    const twin = inp.nextElementSibling;
+    if (twin && twin.type === "hidden") twin.value = "";
+    inp.dataset.iso = ""; inp.value = "";
+    return;
+  }
+  inp.value = iso || "";
+};
+
 /* typo-tolerant search — "abdlqhar" still finds "Abdulqahar" (handles dropped/swapped letters) */
 const normS = (s) => String(s ?? "").toLowerCase().normalize("NFD")
   .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -1174,9 +1198,14 @@ function tabTasks(a, body) {
             ${staffNames().map(n => `<option ${n === staff.name ? "selected" : ""}>${escA(n)}</option>`).join("")}
             <option>Applicant</option></select></div>
           <div><label>Due Date</label><input type="date" name="due" required></div>
+          <div><label>Due Time <span class="sub2">(optional)</span></label><input type="time" name="dueTime"></div>
           <div><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select></div>
+          <div data-edit-only class="hidden"><label>Reason for rescheduling <span class="sub2">(required if the deadline changes)</span></label><input name="reason" placeholder="e.g. applicant asked for more time"></div>
         </div>
-        <button class="abtn sm" style="margin-top:10px">Add Task</button>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="abtn sm" id="taskSubmitBtn">Add Task</button>
+          <button class="abtn ghost sm hidden" type="button" id="cancelTaskEdit">Cancel edit</button>
+        </div>
       </form>` : ""}</div>
       <div class="filter-chips">
         <button data-f="all" class="${filter === "all" ? "on" : ""}">All (${counts.all})</button>
@@ -1200,11 +1229,14 @@ function tabTasks(a, body) {
               : `<span class="sub2">${escA(f.name)}</span>`).join(" · ")}
           </div>` : ""}</td><td class="sub2">${escA(t.desc || "")}</td>
         <td>${t.assignedTo === "Applicant" ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">Applicant</span>' : escA(t.assignedTo)}</td>
-        <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)}</span>` : amsFmtDate(t.due)}</td>
+        <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)}</span>` : amsFmtDate(t.due)}${t.dueTime ? ` <span class="sub2">${escA(t.dueTime)}</span>` : ""}
+          ${(t.dueHistory || []).length ? `<div class="sub2" title="${escA(t.dueHistory.map(h => `${amsFmtDate(h.date)} — ${h.by}: ${amsFmtDate(h.from)}${h.fromTime ? " " + h.fromTime : ""} → ${amsFmtDate(h.to)}${h.toTime ? " " + h.toTime : ""}${h.reason ? " — " + h.reason : ""}`).join("\n"))}">↻ Rescheduled ${t.dueHistory.length}×${t.dueHistory[t.dueHistory.length - 1].reason ? " — " + escA(t.dueHistory[t.dueHistory.length - 1].reason) : ""}</div>` : ""}</td>
         <td>${chipStatus(t.status)}</td><td>${chipPriority(t.priority)}</td>
-        <td>${can("manage_tasks") ? `<select data-task="${t.id}" class="task-status">
-          ${["Open", "In Progress", "Completed"].map(s => `<option ${s === t.status ? "selected" : ""}>${s}</option>`).join("")}
-        </select>` : `<span class="act-dots">${IC.dots}</span>`}</td>
+        <td>${can("manage_tasks") ? `<div style="display:flex;gap:6px;align-items:center">
+          <select data-task="${t.id}" class="task-status">
+            ${["Open", "In Progress", "Completed"].map(s => `<option ${s === t.status ? "selected" : ""}>${s}</option>`).join("")}
+          </select>
+          <button class="abtn ghost sm" data-edit-task="${t.id}">Edit</button></div>` : `<span class="act-dots">${IC.dots}</span>`}</td>
       </tr>`).join("") || '<tr><td colspan="8"><div class="empty-state">No tasks.</div></td></tr>'}
       </tbody></table>
     </div>`;
@@ -1216,22 +1248,80 @@ function tabTasks(a, body) {
   const ca = $ams("#chkAll", body);
   if (ca) ca.addEventListener("change", () => $$ams(".chk", body).forEach(c => c.checked = ca.checked));
   const f = $ams("#taskForm", body);
+  let editingTaskId = null;
+  const exitEditMode = () => {
+    editingTaskId = null;
+    $ams("#taskSubmitBtn", body).textContent = "Add Task";
+    $ams("#cancelTaskEdit", body)?.classList.add("hidden");
+    $$ams("[data-edit-only]", body).forEach(d => d.classList.add("hidden"));
+    f?.reset();
+  };
+  const notifyAssignee = (t, text) => {
+    const s = amsGetStaff().find(x => x.name === t.assignedTo);
+    if (s && s.id !== staff.id)
+      amsNotify(s.id, text, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`);
+    if (t.assignedTo === "Applicant") {
+      const rec = { appId: a.id, appName: a.name, to: a.applicantEmail || a.portalData?.email || "applicant",
+        subject: `Task update – ${a.name}`, tpl: "Task reminder",
+        body: `Dear ${a.applicantName || "Applicant"},\n\n${text}\n\nBest regards,\nKII Team`,
+        by: staff.name, kind: "task" };
+      amsLogMessage(rec);
+      (a.messages = a.messages || []).unshift({ ...rec, date: new Date().toISOString() });
+    }
+  };
+  $$ams("[data-edit-task]", body).forEach(b => b.addEventListener("click", () => {
+    const t = (a.tasks || []).find(x => x.id === b.dataset.editTask);
+    if (!t || !f) return;
+    editingTaskId = t.id;
+    f.task.value = t.task; f.desc.value = t.desc || ""; f.assignedTo.value = t.assignedTo;
+    setDateVal(f.due, t.due || ""); f.dueTime.value = t.dueTime || ""; f.priority.value = t.priority;
+    f.reason.value = "";
+    $ams("#taskSubmitBtn", body).textContent = "Save changes";
+    $ams("#cancelTaskEdit", body).classList.remove("hidden");
+    $$ams("[data-edit-only]", body).forEach(d => d.classList.remove("hidden"));
+    $ams("#taskFormWrap", body).classList.remove("hidden");
+    f.task.focus();
+  }));
+  $ams("#cancelTaskEdit", body)?.addEventListener("click", exitEditMode);
   if (f) f.addEventListener("submit", (e) => {
     e.preventDefault();
-    (a.tasks = a.tasks || []).push({
+    if (editingTaskId) {
+      const t = (a.tasks || []).find(x => x.id === editingTaskId);
+      if (!t) return;
+      const reason = f.reason.value.trim();
+      const dueChanged = t.due !== f.due.value || (t.dueTime || "") !== (f.dueTime.value || "");
+      if (dueChanged && !reason) { f.reason.focus(); return alert("Please give a reason for rescheduling this task."); }
+      const fromDue = t.due, fromTime = t.dueTime || "";
+      t.task = f.task.value; t.desc = f.desc.value; t.assignedTo = f.assignedTo.value;
+      t.due = f.due.value; t.dueTime = f.dueTime.value || null; t.priority = f.priority.value;
+      if (dueChanged) {
+        (t.dueHistory = t.dueHistory || []).push({ from: fromDue, fromTime, to: t.due, toTime: t.dueTime || "",
+          reason, by: staff.name, date: new Date().toISOString() });
+        const when = amsFmtDate(t.due) + (t.dueTime ? " " + t.dueTime : "");
+        touch(a, { icon: "task", title: "Task rescheduled",
+          desc: `"${t.task}" ${fromDue ? `moved ${amsFmtDate(fromDue)}${fromTime ? " " + fromTime : ""} → ${when}` : `deadline set to ${when}`} — ${reason}` });
+        notifyAssignee(t, `Task "${t.task}" rescheduled to ${when}: ${reason}`);
+      } else {
+        touch(a, { icon: "task", title: "Task updated", desc: t.task });
+      }
+      saveAndReload(a);
+      return;
+    }
+    const nt = {
       id: amsUid("t"), task: f.task.value, desc: f.desc.value,
-      assignedTo: f.assignedTo.value, due: f.due.value,
+      assignedTo: f.assignedTo.value, due: f.due.value, dueTime: f.dueTime.value || null,
       status: "Open", priority: f.priority.value, by: staff.name,
-    });
-    touch(a, { icon: "task", title: "Task added", desc: f.task.value });
-    const s = amsGetStaff().find(x => x.name === f.assignedTo.value);
+    };
+    (a.tasks = a.tasks || []).push(nt);
+    touch(a, { icon: "task", title: "Task added", desc: nt.task });
+    const s = amsGetStaff().find(x => x.name === nt.assignedTo);
     if (s && s.id !== staff.id)
-      amsNotify(s.id, `New task assigned: "${f.task.value}" on ${a.name} (due ${amsFmtDate(f.due.value)})`, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`);
-    if (f.assignedTo.value === "Applicant") {
+      amsNotify(s.id, `New task assigned: "${nt.task}" on ${a.name} (due ${amsFmtDate(nt.due)}${nt.dueTime ? " " + nt.dueTime : ""})`, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`);
+    if (nt.assignedTo === "Applicant") {
       // task goes to the applicant — simulate the email notification
       const rec = { appId: a.id, appName: a.name, to: a.applicantEmail || a.portalData?.email || "applicant",
         subject: `New task assigned – ${a.name}`, tpl: "Task reminder",
-        body: `Dear ${a.applicantName || "Applicant"},\n\nA new task has been assigned to you:\n\n"${f.task.value}"${f.desc.value ? " — " + f.desc.value : ""}\n\nDue date: ${amsFmtDate(f.due.value)}. Please complete it in your applicant dashboard.\n\nBest regards,\nKII Team`,
+        body: `Dear ${a.applicantName || "Applicant"},\n\nA new task has been assigned to you:\n\n"${nt.task}"${nt.desc ? " — " + nt.desc : ""}\n\nDue date: ${amsFmtDate(nt.due)}${nt.dueTime ? " " + nt.dueTime : ""}. Please complete it in your applicant dashboard.\n\nBest regards,\nKII Team`,
         by: staff.name, kind: "task" };
       amsLogMessage(rec);
       (a.messages = a.messages || []).unshift({ ...rec, date: new Date().toISOString() });
@@ -2621,7 +2711,7 @@ function viewTasks(el) {
   const card = t => `<article class="board-card" data-card="${escA(t.id)}" draggable="${editable(t)}">
     ${chipPriority(t.priority)}<h4>${escA(t.task)}</h4>
     ${t.appId ? `<a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a>` : ""}
-    ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? "Overdue" : "Due"}: ${amsFmtDate(t.due)}</p>` : ""}
+    ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? "Overdue" : "Due"}: ${amsFmtDate(t.due)}${t.dueTime ? " " + escA(t.dueTime) : ""}${(t.dueHistory || []).length ? ` · ↻ rescheduled ${t.dueHistory.length}×` : ""}</p>` : ""}
     <label>Owner ${canAssign(t) ? `<select data-owner>${options([...new Set([t.assignedTo, ...members].filter(Boolean))], t.assignedTo)}</select>` : escA(t.assignedTo)}</label>
     ${editable(t) ? `<label>Move to <select data-move>${options(lanes.map(l => l[0]), t.status)}</select></label>` : ""}
     <details><summary>Details &amp; updates (${(t.updates || []).length})</summary>
@@ -2633,10 +2723,27 @@ function viewTasks(el) {
         ${(t.updates || []).map(u => `<div class="sub2 tr-view"><b>${escA(u.by)}</b> · ${amsFmtDate(u.date)}${u.note ? ` — ${escA(u.note)}` : ""}
           ${(u.files || []).map(f => f.fileId ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>`).join("")}
         ${(t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks")) ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
-          <button class="abtn ghost sm" data-idelay="${escA(t.id)}">Change deadline</button>
+          <button class="abtn ghost sm" data-idelay="${escA(t.id)}">Edit / reschedule</button>
           <input type="text" placeholder="Note / update…" data-inote="${escA(t.id)}" style="flex:1;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
           <input type="file" multiple data-ifile="${escA(t.id)}" style="font-size:.8rem">
           <button class="abtn sm" data-iupdate="${escA(t.id)}">Post update</button>
+        </div>
+        <div class="hidden" data-iedit="${escA(t.id)}" style="margin-top:8px;display:grid;gap:7px">
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <input data-etask value="${escA(t.task)}" placeholder="Task title" style="flex:2;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+            <input data-edesc value="${escA(t.desc || "")}" placeholder="Description" style="flex:2;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+          </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+            <input type="date" data-edue value="${escA(t.due || "")}" style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+            <input type="time" data-etime value="${escA(t.dueTime || "")}" style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+            <select data-epri style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+              ${["Low", "Medium", "High"].map(p => `<option ${p === t.priority ? "selected" : ""}>${p}</option>`).join("")}</select>
+          </div>
+          <input data-ereason placeholder="Reason — required if the deadline changes" style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
+          <div style="display:flex;gap:7px">
+            <button class="abtn sm" data-esave="${escA(t.id)}">Save changes</button>
+            <button class="abtn ghost sm" data-ecancel="${escA(t.id)}">Cancel</button>
+          </div>
         </div>` : ""}
     </details></article>`;
   el.innerHTML = `<div class="page-head-row"><div><div class="page-title">KII team task board</div>
@@ -2752,16 +2859,33 @@ function viewTasks(el) {
   });
   const iNotify = (t, text) => { if (t && t.byId !== staff.id) amsNotify(t.byId, text, "admin.html?v=tasks"); };
   $$ams("[data-idelay]", el).forEach(b => b.addEventListener("click", () => {
-    const t = amsGetInternalTasks().find(x => x.id === b.dataset.idelay);
-    const nd = prompt(`New deadline for "${t.task}" (currently ${t.due}):`, t.due);
-    if (!nd) return;
-    if (!KII.validDate(nd)) return alert("Use a date in YYYY-MM-DD format.");
-    const reason = prompt("Reason for the delay (optional):") || "";
-    amsUpdateInternalTask(t.id, {
-      due: nd, updates: [...(t.updates || []), { by: staff.name, date: new Date().toISOString(),
-        note: `Deadline moved ${amsFmtDate(t.due)} → ${amsFmtDate(nd)}${reason ? " — " + reason : ""}`, files: [] }],
+    $ams(`[data-iedit="${b.dataset.idelay}"]`, el)?.classList.toggle("hidden");
+  }));
+  $$ams("[data-ecancel]", el).forEach(b => b.addEventListener("click", () => {
+    $ams(`[data-iedit="${b.dataset.ecancel}"]`, el)?.classList.add("hidden");
+  }));
+  $$ams("[data-esave]", el).forEach(b => b.addEventListener("click", () => {
+    const id = b.dataset.esave, wrap = $ams(`[data-iedit="${id}"]`, el);
+    const t = amsGetInternalTasks().find(x => x.id === id);
+    if (!t || !wrap) return;
+    const newTask = $ams("[data-etask]", wrap).value.trim() || t.task;
+    const newDesc = $ams("[data-edesc]", wrap).value.trim();
+    const newDue = dateVal($ams("[data-edue]", wrap));
+    const newTime = $ams("[data-etime]", wrap).value;
+    const newPri = $ams("[data-epri]", wrap).value;
+    const reason = $ams("[data-ereason]", wrap).value.trim();
+    if (newDue && !KII.validDate(newDue)) return alert("Use a date in YYYY-MM-DD format.");
+    const dueChanged = (t.due || "") !== newDue || (t.dueTime || "") !== newTime;
+    if (dueChanged && !reason) { $ams("[data-ereason]", wrap).focus(); return alert("Please give a reason for rescheduling this task."); }
+    const now = new Date().toISOString(), fromDue = t.due, fromTime = t.dueTime || "";
+    const when = newDue ? amsFmtDate(newDue) + (newTime ? " " + newTime : "") : "no deadline";
+    amsUpdateInternalTask(id, {
+      task: newTask, desc: newDesc, priority: newPri, due: newDue, dueTime: newTime || null,
+      dueHistory: dueChanged ? [...(t.dueHistory || []), { from: fromDue, fromTime, to: newDue, toTime: newTime || "", reason, by: staff.name, date: now }] : (t.dueHistory || []),
+      updates: [...(t.updates || []), { by: staff.name, date: now, files: [],
+        note: dueChanged ? (fromDue ? `Rescheduled ${amsFmtDate(fromDue)}${fromTime ? " " + fromTime : ""} → ${when}` : `Deadline set to ${when}`) + ` — ${reason}` : "Task details updated" }],
     });
-    iNotify(t, `Task deadline moved to ${amsFmtDate(nd)}: "${t.task}"`);
+    if (dueChanged) iNotify(t, `Task "${newTask}" rescheduled to ${when} — ${reason}`);
     nav("?v=tasks");
   }));
   $$ams("[data-iupdate]", el).forEach(b => b.addEventListener("click", async () => {
