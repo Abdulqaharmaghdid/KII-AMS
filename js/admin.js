@@ -1094,19 +1094,24 @@ function tabMeetings(a, body) {
           <div><label>Meeting link (Meet / Zoom / Teams)</label><input name="link" type="url" placeholder="https://meet.google.com/…"></div>
           <div><label>Location</label><input name="location" placeholder="KII Office, Erbil"></div>
           <div><label>Attendees (emails or names)</label><input name="attendees" placeholder="sara@kii.org, applicant@mail.com"></div>
+          <div data-edit-only class="hidden"><label>Reason for rescheduling <span class="sub2">(required if the date or time changes)</span></label><input name="reason" placeholder="e.g. applicant asked to move the meeting"></div>
         </div>
         <label>Agenda (one item per line)</label><textarea name="agenda" rows="3"></textarea>
-        <button class="abtn sm" style="margin-top:10px">Schedule Meeting</button>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="abtn sm" id="meetSubmitBtn">Schedule Meeting</button>
+          <button class="abtn ghost sm hidden" type="button" id="cancelMeetEdit">Cancel edit</button>
+        </div>
       </form>` : ""}</div>
       <table class="tbl"><thead><tr><th>Meeting</th><th>Date</th><th>Time</th><th>Mode / Location</th><th>Status</th><th>MoM</th>${canMg ? "<th></th>" : ""}</tr></thead><tbody>
       ${(a.meetings || []).map(m => `<tr class="meet-row" data-mid="${m.id}">
         <td><b>${escA(m.title)}</b>${(m.agenda || []).length ? `<div class="sub2">${m.agenda.map(escA).join(" · ")}</div>` : ""}</td>
-        <td>${amsFmtDate(m.date)}</td><td>${escA(m.timeStart || m.time || "—")}</td>
+        <td>${amsFmtDate(m.date)}${(m.reschedHistory || []).length ? `<div class="sub2" title="${escA(m.reschedHistory.map(h => `${amsFmtDate(h.date)} — ${h.by}: ${amsFmtDate(h.from)}${h.fromTime ? " " + h.fromTime : ""} → ${amsFmtDate(h.to)}${h.toTime ? " " + h.toTime : ""}${h.reason ? " — " + h.reason : ""}`).join("\n"))}">↻ Rescheduled ${m.reschedHistory.length}×${m.reschedHistory[m.reschedHistory.length - 1].reason ? " — " + escA(m.reschedHistory[m.reschedHistory.length - 1].reason) : ""}</div>` : ""}</td><td>${escA(m.timeStart || m.time || "—")}</td>
         <td>${m.mode === "Online" ? `Online${m.link ? ' <a href="' + escA(m.link) + '" target="_blank" class="meet-join">↗</a>' : ""}` : escA(m.location || "—")}</td>
         <td>${chipStatus(m.status)}</td>
         <td>${m.mom ? '<span class="chip chip-active">MoM ✓</span>' : "—"}</td>
         ${canMg ? `<td>${m.status !== "Done" ? `<button class="abtn ghost sm" data-done="${m.id}">Mark done</button>` : ""}
-          ${!m.mom ? `<button class="abtn ghost sm" data-mom="${m.id}">MoM</button>` : ""}</td>` : ""}
+          ${!m.mom ? `<button class="abtn ghost sm" data-mom="${m.id}">MoM</button>` : ""}
+          <button class="abtn ghost sm" data-medit="${m.id}">Edit</button></td>` : ""}
       </tr>
       <tr class="meet-detail-row hidden" data-mrow="${m.id}"><td colspan="7"><div class="meet-detail">
         <div class="md-grid">
@@ -1129,17 +1134,77 @@ function tabMeetings(a, body) {
     $ams(`[data-mrow="${r.dataset.mid}"]`, body)?.classList.toggle("hidden");
   }));
   const f = $ams("#meetForm", body);
+  let editingMeetId = null;
+  const notifyMeetAttendees = (m, text, names) => (names || m.attendees || []).forEach(name => {
+    const s = amsGetStaff().find(x => String(x.email).toLowerCase() === String(name).toLowerCase() || String(x.name).toLowerCase() === String(name).toLowerCase());
+    if (s && s.id !== staff.id)
+      amsNotify(s.id, text, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=meetings`);
+  });
+  const exitMeetEdit = () => {
+    editingMeetId = null;
+    $ams("#meetSubmitBtn", body).textContent = "Schedule Meeting";
+    $ams("#cancelMeetEdit", body)?.classList.add("hidden");
+    $$ams("[data-edit-only]", body).forEach(d => d.classList.add("hidden"));
+    f?.reset();
+  };
+  $$ams("[data-medit]", body).forEach(b => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const m = (a.meetings || []).find(x => x.id === b.dataset.medit);
+    if (!m || !f) return;
+    editingMeetId = m.id;
+    f.title.value = m.title; setDateVal(f.date, m.date || "");
+    f.timeStart.value = m.timeStart || ""; f.timeEnd.value = m.timeEnd || "";
+    f.mode.value = m.mode || "In-person"; f.link.value = m.link || ""; f.location.value = m.location || "";
+    f.attendees.value = (m.attendees || []).join(", ");
+    f.agenda.value = (m.agenda || []).join("\n"); f.reason.value = "";
+    $ams("#meetSubmitBtn", body).textContent = "Save changes";
+    $ams("#cancelMeetEdit", body).classList.remove("hidden");
+    $$ams("[data-edit-only]", body).forEach(d => d.classList.remove("hidden"));
+    $ams("#meetFormWrap", body).classList.remove("hidden");
+    f.title.focus();
+  }));
+  $ams("#cancelMeetEdit", body)?.addEventListener("click", exitMeetEdit);
   if (f) f.addEventListener("submit", (e) => {
     e.preventDefault();
+    const attendees = f.attendees.value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const agenda = f.agenda.value.split("\n").map(x => x.trim()).filter(Boolean);
+    const newDate = f.date.value, newStart = f.timeStart.value, newEnd = f.timeEnd.value;
+    if (editingMeetId) {
+      const m = (a.meetings || []).find(x => x.id === editingMeetId);
+      if (!m) return;
+      const reason = f.reason.value.trim();
+      const resched = m.date !== newDate || (m.timeStart || "") !== newStart || (m.timeEnd || "") !== newEnd;
+      if (resched && !reason) { f.reason.focus(); return alert("Please give a reason for rescheduling this meeting."); }
+      const fromDate = m.date, fromTime = m.timeStart || "";
+      const oldAttendees = m.attendees || [];
+      m.title = f.title.value; m.date = newDate; m.timeStart = newStart; m.timeEnd = newEnd;
+      m.mode = f.mode.value; m.link = f.link.value.trim(); m.location = f.location.value;
+      m.attendees = attendees; m.agenda = agenda;
+      if (resched) {
+        (m.reschedHistory = m.reschedHistory || []).push({ from: fromDate, fromTime, to: newDate, toTime: newStart || "",
+          reason, by: staff.name, date: new Date().toISOString() });
+        const when = amsFmtDate(newDate) + (newStart ? " " + newStart : "");
+        touch(a, { icon: "meet", title: "Meeting rescheduled",
+          desc: `"${m.title}" ${fromDate ? `moved ${amsFmtDate(fromDate)}${fromTime ? " " + fromTime : ""} → ${when}` : `scheduled for ${when}`} — ${reason}` });
+        notifyMeetAttendees(m, `Meeting rescheduled to ${when}: "${m.title}" — ${reason}`);
+      } else {
+        touch(a, { icon: "meet", title: "Meeting updated", desc: m.title });
+      }
+      notifyMeetAttendees(m, `Meeting invitation: "${m.title}" on ${amsFmtDate(m.date)}${m.timeStart ? " " + m.timeStart : ""}`,
+        attendees.filter(n => !oldAttendees.some(o => String(o).toLowerCase() === String(n).toLowerCase())));
+      saveAndReload(a);
+      return;
+    }
     (a.meetings = a.meetings || []).push({
-      id: amsUid("m"), title: f.title.value, date: f.date.value,
-      timeStart: f.timeStart.value, timeEnd: f.timeEnd.value,
+      id: amsUid("m"), title: f.title.value, date: newDate,
+      timeStart: newStart, timeEnd: newEnd,
       mode: f.mode.value, link: f.link.value.trim(), location: f.location.value,
-      attendees: f.attendees.value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean),
+      attendees,
       status: "Scheduled", by: staff.name, created: new Date().toISOString(),
-      agenda: f.agenda.value.split("\n").map(x => x.trim()).filter(Boolean),
+      agenda,
     });
     touch(a, { icon: "meet", title: "Meeting scheduled", desc: f.title.value });
+    notifyMeetAttendees({ attendees }, `Meeting invitation: "${f.title.value}" on ${amsFmtDate(newDate)}${newStart ? " " + newStart : ""}`);
     saveAndReload(a);
   });
   $$ams("[data-done]", body).forEach(b => b.addEventListener("click", () => {
@@ -2529,9 +2594,11 @@ function viewMeetings(el) {
         <div class="mom-text">${escA(m.mom.text).replace(/\n/g, "<br>")}</div>
         ${(m.mom.files || []).length ? m.mom.files.map(f => f.fileId ? `<a href="#" class="view-upload md-file" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">📎 ${escA(f.name)}</a>` : "").join("") : ""}
       </div>` : ""}
+      ${(m.reschedHistory || []).length ? `<div class="sub2" style="margin-top:8px">↻ Rescheduled ${m.reschedHistory.length}× — last: ${amsFmtDate(m.reschedHistory[m.reschedHistory.length - 1].from)} → ${amsFmtDate(m.reschedHistory[m.reschedHistory.length - 1].to)}${m.reschedHistory[m.reschedHistory.length - 1].reason ? " — " + escA(m.reschedHistory[m.reschedHistory.length - 1].reason) : ""} by ${escA(m.reschedHistory[m.reschedHistory.length - 1].by)}</div>` : ""}
       ${canMg ? `<div class="md-actions">
         ${m.status !== "Done" && m.status !== "Cancelled" ? `<button class="abtn ghost sm" data-mdone="${m.id}" data-mapp="${m.appId || ""}">Mark done</button>` : ""}
         ${!m.mom ? `<button class="abtn sm" data-mmom="${m.id}" data-mapp="${m.appId || ""}">Add Minutes (MoM)</button>` : ""}
+        ${m.status !== "Done" && m.status !== "Cancelled" ? `<button class="abtn ghost sm" data-medit="${m.id}" data-mapp="${m.appId || ""}">Edit / reschedule</button>` : ""}
       </div>` : ""}
     </div>`;
 
@@ -2661,6 +2728,68 @@ function viewMeetings(el) {
       if (m) { m.status = "Done"; touch(a, { icon: "meet", title: "Meeting held", desc: m.title }); amsSaveApplicants(apps); }
     } else amsUpdateInternalMeeting(b.dataset.mdone, { status: "Done" });
     nav("?v=meetings");
+  }));
+
+  /* edit / reschedule — inline form in the detail row */
+  $$ams("[data-medit]", el).forEach(b => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const det = b.closest(".meet-detail");
+    if (det.querySelector(".medit-form")) return;
+    const app = apps.find(x => x.id === b.dataset.mapp);
+    const m = app ? (app.meetings || []).find(x => x.id === b.dataset.medit)
+      : amsGetInternalMeetings().find(x => x.id === b.dataset.medit);
+    if (!m) return;
+    const form = document.createElement("form");
+    form.className = "medit-form inline-form";
+    form.innerHTML = `<div class="grid-2" style="margin-top:8px">
+      <div><label>Title</label><input name="title" required value="${escA(m.title)}"></div>
+      <div><label>Date</label><input type="date" name="date" required value="${escA(m.date || "")}"></div>
+      <div><label>Start time</label><input type="time" name="timeStart" value="${escA(m.timeStart || "")}"></div>
+      <div><label>End time</label><input type="time" name="timeEnd" value="${escA(m.timeEnd || "")}"></div>
+      <div><label>Mode</label><select name="mode">${["In-person", "Online", "Hybrid"].map(x => `<option ${x === m.mode ? "selected" : ""}>${x}</option>`).join("")}</select></div>
+      <div><label>Meeting link</label><input name="link" type="url" value="${escA(m.link || "")}"></div>
+      <div><label>Location</label><input name="location" value="${escA(m.location || "")}"></div>
+      <div><label>Attendees — add or remove people</label><input name="attendees" value="${escA((m.attendees || []).join(", "))}"></div>
+      <div style="grid-column:1/-1"><label>Agenda (one item per line)</label><textarea name="agenda" rows="2">${escA((m.agenda || []).join("\n"))}</textarea></div>
+      <div style="grid-column:1/-1"><label>Reason — required if the date or time changes</label><input name="reason" placeholder="e.g. applicant asked to move the meeting"></div>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px">
+        <button class="abtn sm" type="submit">Save changes</button>
+        <button class="abtn ghost sm" type="button" data-mecancel>Cancel</button>
+      </div>`;
+    b.closest(".md-actions").after(form);
+    form.querySelector("[data-mecancel]").addEventListener("click", () => form.remove());
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const attendees = form.attendees.value.split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+      const newDate = dateVal(form.date), newStart = form.timeStart.value, newEnd = form.timeEnd.value;
+      const reason = form.reason.value.trim();
+      const resched = (m.date || "") !== newDate || (m.timeStart || "") !== newStart || (m.timeEnd || "") !== newEnd;
+      if (resched && !reason) { form.reason.focus(); return alert("Please give a reason for rescheduling this meeting."); }
+      const fromDate = m.date, fromTime = m.timeStart || "", oldAttendees = m.attendees || [];
+      m.title = form.title.value.trim(); m.date = newDate; m.timeStart = newStart; m.timeEnd = newEnd;
+      m.mode = form.mode.value; m.link = form.link.value.trim(); m.location = form.location.value.trim();
+      m.attendees = attendees; m.agenda = form.agenda.value.split("\n").map(x => x.trim()).filter(Boolean);
+      const when = amsFmtDate(newDate) + (newStart ? " " + newStart : "");
+      if (resched)
+        (m.reschedHistory = m.reschedHistory || []).push({ from: fromDate, fromTime, to: newDate, toTime: newStart || "", reason, by: staff.name, date: new Date().toISOString() });
+      if (app) {
+        touch(app, { icon: "meet", title: resched ? "Meeting rescheduled" : "Meeting updated",
+          desc: `"${m.title}" ${resched ? `${fromDate ? `moved ${amsFmtDate(fromDate)}${fromTime ? " " + fromTime : ""} → ${when}` : `scheduled for ${when}`} — ${reason}` : ""}` });
+        amsSaveApplicants(apps);
+      } else {
+        amsUpdateInternalMeeting(m.id, m);
+      }
+      attendees.forEach(name => {
+        const s = staffL.find(x => String(x.email).toLowerCase() === String(name).toLowerCase() || String(x.name).toLowerCase() === String(name).toLowerCase());
+        if (!s || s.id === staff.id) return;
+        const isNew = !oldAttendees.some(o => String(o).toLowerCase() === String(name).toLowerCase());
+        if (resched) amsNotify(s.id, `Meeting rescheduled to ${when}: "${m.title}" — ${reason}`, "admin.html?v=meetings");
+        else if (isNew) amsNotify(s.id, `Meeting invitation: "${m.title}" on ${when}`, "admin.html?v=meetings");
+      });
+      amsAudit(staff.name, resched ? "Meeting rescheduled" : "Meeting updated", `${m.title} → ${newDate} ${newStart || ""}`);
+      nav("?v=meetings");
+    });
   }));
 
   /* add MoM — inline prompt then save */
