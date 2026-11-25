@@ -86,20 +86,22 @@ const attLabel = (v) => {
   return s ? s.name : v;
 };
 
-/* attendee picker — dropdown of org staff + free external entries, serialized
-   to a hidden input[name=attendees] as a comma-separated list */
-const ATT_PICKER_HTML = `<div class="att-picker"><div class="att-chips"></div>
+/* people picker — dropdown of org staff + free external entries, serialized
+   to a hidden input as a comma-separated list */
+const peoplePickerHtml = (name) => `<div class="att-picker"><div class="att-chips"></div>
   <input class="att-input" placeholder="Search staff or type an external email / name…" autocomplete="off">
-  <input type="hidden" name="attendees"><div class="att-drop hidden"></div></div>`;
-function initAttPicker(wrap) {
+  <input type="hidden" name="${name}"><div class="att-drop hidden"></div></div>`;
+const ATT_PICKER_HTML = peoplePickerHtml("attendees");
+function initAttPicker(wrap, cfg) {
   if (!wrap || wrap._att) return wrap && wrap._att;
-  const input = wrap.querySelector(".att-input"), hidden = wrap.querySelector("input[name=attendees]"),
+  const valOf = (cfg && cfg.valueOf) || (s => s.email);
+  const input = wrap.querySelector(".att-input"), hidden = wrap.querySelector("input[type=hidden]"),
     chips = wrap.querySelector(".att-chips"), drop = wrap.querySelector(".att-drop");
   let vals = (hidden.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
   const sync = () => { hidden.value = vals.join(", "); };
   const render = () => {
     chips.innerHTML = vals.map((v, i) => {
-      const sm = amsGetStaff().find(x => String(x.email).toLowerCase() === v.toLowerCase());
+      const sm = amsGetStaff().find(x => String(x.email).toLowerCase() === v.toLowerCase() || String(x.name).toLowerCase() === v.toLowerCase());
       return `<span class="att-chip ${sm ? "att-staff" : "att-ext"}" title="${escA(sm ? sm.email : v)}">${escA(sm ? sm.name : v)}<button type="button" data-i="${i}">×</button></span>`;
     }).join("");
     chips.querySelectorAll("button").forEach(b => b.onclick = () => { vals.splice(+b.dataset.i, 1); sync(); render(); });
@@ -116,7 +118,7 @@ function initAttPicker(wrap) {
       (!q || String(s.name).toLowerCase().includes(q) || String(s.email).toLowerCase().includes(q) || String(s.title || s.roleLabel || "").toLowerCase().includes(q)));
     drop.innerHTML =
       (opts.slice(0, 8).map(s =>
-        `<button type="button" class="att-opt" data-v="${escA(s.email)}"><b>${escA(s.name)}</b><span>${escA(s.email)}${s.title || s.roleLabel ? " · " + escA(s.title || s.roleLabel) : ""}</span></button>`).join("")
+        `<button type="button" class="att-opt" data-v="${escA(valOf(s))}"><b>${escA(s.name)}</b><span>${escA(s.email)}${s.title || s.roleLabel ? " · " + escA(s.title || s.roleLabel) : ""}</span></button>`).join("")
         || (q ? "" : '<div class="att-empty">No staff available</div>'))
       + (q ? `<button type="button" class="att-opt att-ext-opt" data-v="${escA(input.value.trim())}">＋ Add external “${escA(input.value.trim())}”</button>` : "");
     drop.classList.remove("hidden");
@@ -1316,13 +1318,13 @@ function tabTasks(a, body) {
         <div class="grid-2">
           <div><label>Task</label><input name="task" required></div>
           <div><label>Description</label><input name="desc"></div>
-          <div><label>Assigned To</label><select name="assignedTo">
-            ${staffNames().map(n => `<option ${n === staff.name ? "selected" : ""}>${escA(n)}</option>`).join("")}
-            <option>Applicant</option></select></div>
+          <div><label>Assigned to <span class="sub2">(one or more — type “Applicant” to send it to the applicant)</span></label>${peoplePickerHtml("assignees")}</div>
+          <div><label>Watchers <span class="sub2">(view only — get notified of changes)</span></label>${peoplePickerHtml("watchers")}</div>
           <div><label>Due Date</label><input type="date" name="due" required></div>
           <div><label>Due Time <span class="sub2">(optional)</span></label><input type="time" name="dueTime"></div>
           <div><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select></div>
           <div data-edit-only class="hidden"><label>Reason for rescheduling <span class="sub2">(required if the deadline changes)</span></label><input name="reason" placeholder="e.g. applicant asked for more time"></div>
+          <div style="grid-column:1/-1"><label>Checklist <span class="sub2">(one item per line — tickable on the task)</span></label><textarea name="checklist" rows="3" placeholder="Step one…&#10;Step two…&#10;Step three…"></textarea></div>
         </div>
         <div style="margin-top:10px;display:flex;gap:8px">
           <button class="abtn sm" id="taskSubmitBtn">Add Task</button>
@@ -1341,16 +1343,25 @@ function tabTasks(a, body) {
         <th style="width:26px"><input type="checkbox" id="chkAll"></th>
         <th>Task</th><th>Description</th><th>Assigned To</th><th>Due Date</th><th>Status</th><th>Priority</th><th>Actions</th>
       </tr></thead><tbody>
-      ${list.map(t => `<tr>
+      ${list.map(t => { const tpeople = (t.assignees && t.assignees.length ? t.assignees : [t.assignedTo]).filter(Boolean);
+        const tDone = (t.checklist || []).filter(c => c.done).length;
+        return `<tr>
         <td><input type="checkbox" class="chk"></td>
-        <td><b>${escA(t.task)}</b>${t.response ? `<div class="tr-view">
+        <td><b>${escA(t.task)}</b>
+          ${(t.checklist || []).length ? `<div class="tchk">
+            ${t.checklist.map((c, i) => `<label class="tchk-i ${c.done ? "done" : ""}">
+              <input type="checkbox" data-tchk="${t.id}|${i}" ${c.done ? "checked" : ""} ${can("manage_tasks") || tpeople.includes(staff.name) ? "" : "disabled"}>
+              <span>${escA(c.text)}${c.done && c.doneBy ? ` <span class="sub2">· ${escA(c.doneBy)}</span>` : ""}</span></label>`).join("")}
+            <div class="tchk-prog">${tDone}/${t.checklist.length}</div></div>` : ""}
+          ${(t.watchers || []).length ? `<div class="sub2">👁 Watching: ${t.watchers.map(escA).join(", ")}</div>` : ""}
+          ${t.response ? `<div class="tr-view">
             <div class="sub2"><b>Applicant response</b> · ${amsFmtDate(t.response.date)}</div>
             ${t.response.text ? `<div class="sub2">${escA(t.response.text)}</div>` : ""}
             ${(t.response.files || []).map(f => f.fileId
               ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>`
               : `<span class="sub2">${escA(f.name)}</span>`).join(" · ")}
           </div>` : ""}</td><td class="sub2">${escA(t.desc || "")}</td>
-        <td>${t.assignedTo === "Applicant" ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">Applicant</span>' : escA(t.assignedTo)}</td>
+        <td>${tpeople.map(n => n === "Applicant" ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">Applicant</span>' : escA(n)).join(", ") || "—"}</td>
         <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)}</span>` : amsFmtDate(t.due)}${t.dueTime ? ` <span class="sub2">${escA(t.dueTime)}</span>` : ""}
           ${(t.dueHistory || []).length ? `<div class="sub2" title="${escA(t.dueHistory.map(h => `${amsFmtDate(h.date)} — ${h.by}: ${amsFmtDate(h.from)}${h.fromTime ? " " + h.fromTime : ""} → ${amsFmtDate(h.to)}${h.toTime ? " " + h.toTime : ""}${h.reason ? " — " + h.reason : ""}`).join("\n"))}">↻ Rescheduled ${t.dueHistory.length}×${t.dueHistory[t.dueHistory.length - 1].reason ? " — " + escA(t.dueHistory[t.dueHistory.length - 1].reason) : ""}</div>` : ""}</td>
         <td>${chipStatus(t.status)}</td><td>${chipPriority(t.priority)}</td>
@@ -1359,7 +1370,7 @@ function tabTasks(a, body) {
             ${["Open", "In Progress", "Completed"].map(s => `<option ${s === t.status ? "selected" : ""}>${s}</option>`).join("")}
           </select>
           <button class="abtn ghost sm" data-edit-task="${t.id}">Edit</button></div>` : `<span class="act-dots">${IC.dots}</span>`}</td>
-      </tr>`).join("") || '<tr><td colspan="8"><div class="empty-state">No tasks.</div></td></tr>'}
+      </tr>`; }).join("") || '<tr><td colspan="8"><div class="empty-state">No tasks.</div></td></tr>'}
       </tbody></table>
     </div>`;
 
@@ -1370,19 +1381,28 @@ function tabTasks(a, body) {
   const ca = $ams("#chkAll", body);
   if (ca) ca.addEventListener("change", () => $$ams(".chk", body).forEach(c => c.checked = ca.checked));
   const f = $ams("#taskForm", body);
+  $$ams(".att-picker", body).forEach(w => initAttPicker(w, { valueOf: s => s.name }));
   let editingTaskId = null;
+  const taskPeople = t => (t.assignees && t.assignees.length ? t.assignees : [t.assignedTo]).filter(Boolean);
   const exitEditMode = () => {
     editingTaskId = null;
     $ams("#taskSubmitBtn", body).textContent = "Add Task";
     $ams("#cancelTaskEdit", body)?.classList.add("hidden");
     $$ams("[data-edit-only]", body).forEach(d => d.classList.add("hidden"));
     f?.reset();
+    f?.querySelectorAll(".att-picker").forEach(w => w._att.set([]));
   };
-  const notifyAssignee = (t, text) => {
-    const s = amsGetStaff().find(x => x.name === t.assignedTo);
-    if (s && s.id !== staff.id)
-      amsNotify(s.id, text, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`);
-    if (t.assignedTo === "Applicant") {
+  const notifyAssignee = (t, text, alsoWatchers) => {
+    const link = `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`;
+    taskPeople(t).forEach(name => {
+      const s = amsGetStaff().find(x => x.name === name);
+      if (s && s.id !== staff.id) amsNotify(s.id, text, link);
+    });
+    if (alsoWatchers) (t.watchers || []).forEach(name => {
+      const s = amsGetStaff().find(x => x.name === name);
+      if (s && s.id !== staff.id) amsNotify(s.id, text, link);
+    });
+    if (taskPeople(t).includes("Applicant")) {
       const rec = { appId: a.id, appName: a.name, to: a.applicantEmail || a.portalData?.email || "applicant",
         subject: `Task update – ${a.name}`, tpl: "Task reminder",
         body: `Dear ${a.applicantName || "Applicant"},\n\n${text}\n\nBest regards,\nKII Team`,
@@ -1395,8 +1415,11 @@ function tabTasks(a, body) {
     const t = (a.tasks || []).find(x => x.id === b.dataset.editTask);
     if (!t || !f) return;
     editingTaskId = t.id;
-    f.task.value = t.task; f.desc.value = t.desc || ""; f.assignedTo.value = t.assignedTo;
+    f.task.value = t.task; f.desc.value = t.desc || "";
+    f.querySelector('input[name=assignees]').closest(".att-picker")._att.set(taskPeople(t));
+    f.querySelector('input[name=watchers]').closest(".att-picker")._att.set(t.watchers || []);
     setDateVal(f.due, t.due || ""); f.dueTime.value = t.dueTime || ""; f.priority.value = t.priority;
+    f.checklist.value = (t.checklist || []).map(c => c.text).join("\n");
     f.reason.value = "";
     $ams("#taskSubmitBtn", body).textContent = "Save changes";
     $ams("#cancelTaskEdit", body).classList.remove("hidden");
@@ -1407,6 +1430,15 @@ function tabTasks(a, body) {
   $ams("#cancelTaskEdit", body)?.addEventListener("click", exitEditMode);
   if (f) f.addEventListener("submit", (e) => {
     e.preventDefault();
+    const assignees = (f.assignees?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const watchers = (f.watchers?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const checklistTexts = f.checklist.value.split("\n").map(x => x.trim()).filter(Boolean);
+    if (!assignees.length) assignees.push(staff.name);
+    const link = `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`;
+    const notifyStaff = (name, text) => {
+      const s = amsGetStaff().find(x => x.name === name);
+      if (s && s.id !== staff.id) amsNotify(s.id, text, link);
+    };
     if (editingTaskId) {
       const t = (a.tasks || []).find(x => x.id === editingTaskId);
       if (!t) return;
@@ -1414,7 +1446,10 @@ function tabTasks(a, body) {
       const dueChanged = t.due !== f.due.value || (t.dueTime || "") !== (f.dueTime.value || "");
       if (dueChanged && !reason) { f.reason.focus(); return alert("Please give a reason for rescheduling this task."); }
       const fromDue = t.due, fromTime = t.dueTime || "";
-      t.task = f.task.value; t.desc = f.desc.value; t.assignedTo = f.assignedTo.value;
+      const oldAssignees = taskPeople(t), oldWatchers = t.watchers || [];
+      t.task = f.task.value; t.desc = f.desc.value;
+      t.assignees = assignees; t.assignedTo = assignees[0]; t.watchers = watchers;
+      t.checklist = checklistTexts.map(text => (t.checklist || []).find(c => c.text === text) || { text, done: false });
       t.due = f.due.value; t.dueTime = f.dueTime.value || null; t.priority = f.priority.value;
       if (dueChanged) {
         (t.dueHistory = t.dueHistory || []).push({ from: fromDue, fromTime, to: t.due, toTime: t.dueTime || "",
@@ -1422,24 +1457,27 @@ function tabTasks(a, body) {
         const when = amsFmtDate(t.due) + (t.dueTime ? " " + t.dueTime : "");
         touch(a, { icon: "task", title: "Task rescheduled",
           desc: `"${t.task}" ${fromDue ? `moved ${amsFmtDate(fromDue)}${fromTime ? " " + fromTime : ""} → ${when}` : `deadline set to ${when}`} — ${reason}` });
-        notifyAssignee(t, `Task "${t.task}" rescheduled to ${when}: ${reason}`);
+        notifyAssignee(t, `Task "${t.task}" rescheduled to ${when}: ${reason}`, true);
       } else {
         touch(a, { icon: "task", title: "Task updated", desc: t.task });
+        assignees.filter(n => !oldAssignees.includes(n)).forEach(n => notifyStaff(n, `Task assigned to you: "${t.task}" on ${a.name}`));
+        watchers.filter(n => !oldWatchers.includes(n)).forEach(n => notifyStaff(n, `You're now watching task "${t.task}" on ${a.name}`));
       }
       saveAndReload(a);
       return;
     }
     const nt = {
       id: amsUid("t"), task: f.task.value, desc: f.desc.value,
-      assignedTo: f.assignedTo.value, due: f.due.value, dueTime: f.dueTime.value || null,
+      assignedTo: assignees[0], assignees, watchers,
+      checklist: checklistTexts.map(text => ({ text, done: false })),
+      due: f.due.value, dueTime: f.dueTime.value || null,
       status: "Open", priority: f.priority.value, by: staff.name,
     };
     (a.tasks = a.tasks || []).push(nt);
     touch(a, { icon: "task", title: "Task added", desc: nt.task });
-    const s = amsGetStaff().find(x => x.name === nt.assignedTo);
-    if (s && s.id !== staff.id)
-      amsNotify(s.id, `New task assigned: "${nt.task}" on ${a.name} (due ${amsFmtDate(nt.due)}${nt.dueTime ? " " + nt.dueTime : ""})`, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=tasks`);
-    if (nt.assignedTo === "Applicant") {
+    assignees.forEach(n => notifyStaff(n, `New task assigned: "${nt.task}" on ${a.name} (due ${amsFmtDate(nt.due)}${nt.dueTime ? " " + nt.dueTime : ""})`));
+    watchers.forEach(n => notifyStaff(n, `You're watching task "${nt.task}" on ${a.name}`));
+    if (assignees.includes("Applicant")) {
       // task goes to the applicant — simulate the email notification
       const rec = { appId: a.id, appName: a.name, to: a.applicantEmail || a.portalData?.email || "applicant",
         subject: `New task assigned – ${a.name}`, tpl: "Task reminder",
@@ -1450,6 +1488,20 @@ function tabTasks(a, body) {
     }
     saveAndReload(a);
   });
+  /* checklist item toggles */
+  $$ams("[data-tchk]", body).forEach(cb => cb.addEventListener("change", () => {
+    const [id, i] = cb.dataset.tchk.split("|");
+    const t = (a.tasks || []).find(x => x.id === id);
+    const it = t && t.checklist && t.checklist[+i];
+    if (!it) return;
+    it.done = cb.checked; it.doneBy = cb.checked ? staff.name : null;
+    it.doneAt = cb.checked ? new Date().toISOString() : null;
+    if (cb.checked && t.checklist.every(c => c.done)) {
+      touch(a, { icon: "task", title: "Checklist complete", desc: `All items done on "${t.task}"` });
+      notifyAssignee(t, `Checklist complete on task "${t.task}" (${a.name})`, true);
+    }
+    saveAndReload(a);
+  }));
   $$ams(".task-status", body).forEach(s => s.addEventListener("change", () => {
     const t = (a.tasks || []).find(x => x.id === s.dataset.task);
     if (t) { t.status = s.value; saveAndReload(a); }
@@ -2896,10 +2948,19 @@ function viewTasks(el) {
   const editable = t => t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks");
   const canAssign = t => t.byId === staff.id || can("manage_tasks");
   const options = (names, value) => names.map(n => `<option ${n === value ? "selected" : ""}>${escA(n)}</option>`).join("");
-  const card = t => `<article class="board-card" data-card="${escA(t.id)}" draggable="${editable(t)}">
+  const card = t => { const people = (t.assignees && t.assignees.length ? t.assignees : [t.assignedTo]).filter(Boolean);
+    const cDone = (t.checklist || []).filter(c => c.done).length;
+    return `<article class="board-card" data-card="${escA(t.id)}" draggable="${editable(t)}">
     ${chipPriority(t.priority)}<h4>${escA(t.task)}</h4>
     ${t.appId ? `<a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a>` : ""}
     ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? "Overdue" : "Due"}: ${amsFmtDate(t.due)}${t.dueTime ? " " + escA(t.dueTime) : ""}${(t.dueHistory || []).length ? ` · ↻ rescheduled ${t.dueHistory.length}×` : ""}</p>` : ""}
+    ${people.length ? `<p class="sub2">👥 ${people.map(escA).join(", ")}</p>` : ""}
+    ${(t.watchers || []).length ? `<p class="sub2">👁 ${t.watchers.map(escA).join(", ")}</p>` : ""}
+    ${(t.checklist || []).length ? `<div class="tchk tchk-inline">
+      ${t.checklist.map((c, i) => `<label class="tchk-i ${c.done ? "done" : ""}">
+        <input type="checkbox" data-ichk="${t.id}|${i}" ${c.done ? "checked" : ""} ${editable(t) || people.includes(staff.name) ? "" : "disabled"}>
+        <span>${escA(c.text)}</span></label>`).join("")}
+      <div class="tchk-prog">${cDone}/${t.checklist.length}</div></div>` : ""}
     <label>Owner ${canAssign(t) ? `<select data-owner>${options([...new Set([t.assignedTo, ...members].filter(Boolean))], t.assignedTo)}</select>` : escA(t.assignedTo)}</label>
     ${editable(t) ? `<label>Move to <select data-move>${options(lanes.map(l => l[0]), t.status)}</select></label>` : ""}
     <details><summary>Details &amp; updates (${(t.updates || []).length})</summary>
@@ -2927,13 +2988,21 @@ function viewTasks(el) {
             <select data-epri style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
               ${["Low", "Medium", "High"].map(p => `<option ${p === t.priority ? "selected" : ""}>${p}</option>`).join("")}</select>
           </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:flex-start">
+            <div style="flex:1;min-width:180px"><div class="sub2" style="margin:0 0 3px 2px">Assigned to</div>
+              ${peoplePickerHtml("assignees").replace('name="assignees"', `name="assignees" value="${escA(people.join(", "))}"`)}</div>
+            <div style="flex:1;min-width:180px"><div class="sub2" style="margin:0 0 3px 2px">Watchers</div>
+              ${peoplePickerHtml("watchers").replace('name="watchers"', `name="watchers" value="${escA((t.watchers || []).join(", "))}"`)}</div>
+          </div>
+          <div><div class="sub2" style="margin:0 0 3px 2px">Checklist (one per line)</div>
+            <textarea data-echk rows="3" style="width:100%;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">${escA((t.checklist || []).map(c => c.text).join("\n"))}</textarea></div>
           <input data-ereason placeholder="Reason — required if the deadline changes" style="padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
           <div style="display:flex;gap:7px">
             <button class="abtn sm" data-esave="${escA(t.id)}">Save changes</button>
             <button class="abtn ghost sm" data-ecancel="${escA(t.id)}">Cancel</button>
           </div>
         </div>` : ""}
-    </details></article>`;
+    </details></article>`; };
   el.innerHTML = `<div class="page-head-row"><div><div class="page-title">KII team task board</div>
     <div class="page-sub">Drag a card or use Move to. Applicant tasks stay in the applicant record.</div></div>
     ${manage ? `<button class="abtn sm" id="addInternal">${IC.plus} Add task</button>` : ""}</div>
@@ -2945,14 +3014,15 @@ function viewTasks(el) {
       <form id="internalTaskForm" class="inline-form">
         <div class="grid-2">
           <div><label for="boardTitle">Task *</label><input id="boardTitle" name="task" required></div>
-          <div><label>Assign To</label><select name="assignedTo">
-            ${members.map(n => `<option ${n === (fAssignee || staff.name) ? "selected" : ""}>${escA(n)}</option>`).join("")}</select></div>
+          <div><label>Assigned to <span class="sub2">(one or more people)</span></label>${peoplePickerHtml("assignees")}</div>
+          <div><label>Watchers <span class="sub2">(view only — get notified)</span></label>${peoplePickerHtml("watchers")}</div>
           </div><details><summary>Details, deadline and attachments</summary><div class="grid-2">
           <div><label>Description</label><input name="desc"></div>
           <div><label>Deadline</label><input type="date" name="due"></div>
           <div><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select></div>
           <div><label>Related applicant (optional)</label><select name="appId"><option value="">— Internal (no applicant) —</option>
             ${amsGetApplicants().map(a => `<option value="${escA(a.id)}">${escA(a.name)}</option>`).join("")}</select></div>
+          <div><label>Checklist <span class="sub2">(one item per line — tickable on the card)</span></label><textarea name="checklist" rows="3" placeholder="Step one…&#10;Step two…"></textarea></div>
           <div><label>Reference links (one per line)</label><textarea name="links" rows="2" placeholder="https://…"></textarea></div>
           <div><label>Attachments (files, images…)</label><input type="file" name="files" multiple></div>
         </div>
@@ -2998,6 +3068,7 @@ function viewTasks(el) {
   });
   /* internal task creation + updates */
   const iCard = $ams("#internalFormCard", el);
+  $$ams(".att-picker", iCard).forEach(w => initAttPicker(w, { valueOf: s => s.name }));
   let initialStatus = "Open";
   const openForm = status => {
     initialStatus = status;
@@ -3027,10 +3098,14 @@ function viewTasks(el) {
     try { attachments = await saveFiles(f.files); }
     finally { submit.disabled = false; }
     const app = amsGetApplicants().find(a => a.id === f.appId.value);
+    const assignees = (f.assignees?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const watchers = (f.watchers?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    if (!assignees.length) assignees.push(fAssignee || staff.name);
     const list = amsGetInternalTasks();
     list.unshift({
       id: amsUid("it"), task: f.task.value.trim(), desc: f.desc.value.trim(),
-      assignedTo: f.assignedTo.value, by: staff.name, byId: staff.id,
+      assignedTo: assignees[0], assignees, watchers, by: staff.name, byId: staff.id,
+      checklist: f.checklist.value.split("\n").map(s => s.trim()).filter(Boolean).map(text => ({ text, done: false })),
       due: f.due.value, status: initialStatus, priority: f.priority.value,
       doneAt: initialStatus === "Completed" ? new Date().toISOString() : null,
       appId: f.appId.value || "", appName: app ? app.name : "— Internal —",
@@ -3038,16 +3113,33 @@ function viewTasks(el) {
       attachments, updates: [], created: new Date().toISOString(),
     });
     amsSaveInternalTasks(list);
-    const s = amsGetStaff().find(x => x.name === f.assignedTo.value);
-    if (s && s.id !== staff.id)
-      amsNotify(s.id, `New internal task from ${staff.name}: "${f.task.value.trim()}"`, "admin.html?v=tasks");
-    if (fAssignee && fAssignee !== f.assignedTo.value) nav("?v=tasks&who=" + encodeURIComponent(f.assignedTo.value));
+    const staffL = amsGetStaff();
+    assignees.forEach(n => { const s = staffL.find(x => x.name === n);
+      if (s && s.id !== staff.id) amsNotify(s.id, `New internal task from ${staff.name}: "${f.task.value.trim()}"`, "admin.html?v=tasks"); });
+    watchers.forEach(n => { const s = staffL.find(x => x.name === n);
+      if (s && s.id !== staff.id) amsNotify(s.id, `You're watching task "${f.task.value.trim()}"`, "admin.html?v=tasks"); });
+    if (fAssignee && fAssignee !== assignees[0]) nav("?v=tasks&who=" + encodeURIComponent(assignees[0]));
     else if (P.get("f")) nav("?v=tasks");
     else route();
   });
   const iNotify = (t, text) => { if (t && t.byId !== staff.id) amsNotify(t.byId, text, "admin.html?v=tasks"); };
   $$ams("[data-idelay]", el).forEach(b => b.addEventListener("click", () => {
-    $ams(`[data-iedit="${b.dataset.idelay}"]`, el)?.classList.toggle("hidden");
+    const wrap = $ams(`[data-iedit="${b.dataset.idelay}"]`, el);
+    if (!wrap) return;
+    wrap.classList.toggle("hidden");
+    if (!wrap.classList.contains("hidden"))
+      $$ams(".att-picker", wrap).forEach(w => initAttPicker(w, { valueOf: s => s.name }));
+  }));
+  $$ams("[data-ichk]", el).forEach(cb => cb.addEventListener("change", () => {
+    const [id, i] = cb.dataset.ichk.split("|");
+    const t = amsGetInternalTasks().find(x => x.id === id);
+    const it = t && t.checklist && t.checklist[+i];
+    if (!it) return;
+    it.done = cb.checked; it.doneBy = cb.checked ? staff.name : null;
+    it.doneAt = cb.checked ? new Date().toISOString() : null;
+    amsUpdateInternalTask(id, { checklist: t.checklist });
+    if (cb.checked && t.checklist.every(c => c.done)) iNotify(t, `Checklist complete on task "${t.task}"`);
+    route();
   }));
   $$ams("[data-ecancel]", el).forEach(b => b.addEventListener("click", () => {
     $ams(`[data-iedit="${b.dataset.ecancel}"]`, el)?.classList.add("hidden");
@@ -3062,18 +3154,35 @@ function viewTasks(el) {
     const newTime = $ams("[data-etime]", wrap).value;
     const newPri = $ams("[data-epri]", wrap).value;
     const reason = $ams("[data-ereason]", wrap).value.trim();
+    const assignees = (wrap.querySelector('input[name=assignees]')?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const watchers = (wrap.querySelector('input[name=watchers]')?.value || "").split(/[,;\n]/).map(x => x.trim()).filter(Boolean);
+    const checklistTexts = ($ams("[data-echk]", wrap)?.value || "").split("\n").map(x => x.trim()).filter(Boolean);
+    if (!assignees.length) assignees.push(t.assignedTo || staff.name);
     if (newDue && !KII.validDate(newDue)) return alert("Use a date in YYYY-MM-DD format.");
     const dueChanged = (t.due || "") !== newDue || (t.dueTime || "") !== newTime;
     if (dueChanged && !reason) { $ams("[data-ereason]", wrap).focus(); return alert("Please give a reason for rescheduling this task."); }
     const now = new Date().toISOString(), fromDue = t.due, fromTime = t.dueTime || "";
     const when = newDue ? amsFmtDate(newDue) + (newTime ? " " + newTime : "") : "no deadline";
+    const oldPeople = (t.assignees && t.assignees.length ? t.assignees : [t.assignedTo]).filter(Boolean);
+    const oldWatchers = t.watchers || [];
     amsUpdateInternalTask(id, {
       task: newTask, desc: newDesc, priority: newPri, due: newDue, dueTime: newTime || null,
+      assignedTo: assignees[0], assignees, watchers,
+      checklist: checklistTexts.map(text => (t.checklist || []).find(c => c.text === text) || { text, done: false }),
       dueHistory: dueChanged ? [...(t.dueHistory || []), { from: fromDue, fromTime, to: newDue, toTime: newTime || "", reason, by: staff.name, date: now }] : (t.dueHistory || []),
       updates: [...(t.updates || []), { by: staff.name, date: now, files: [],
         note: dueChanged ? (fromDue ? `Rescheduled ${amsFmtDate(fromDue)}${fromTime ? " " + fromTime : ""} → ${when}` : `Deadline set to ${when}`) + ` — ${reason}` : "Task details updated" }],
     });
-    if (dueChanged) iNotify(t, `Task "${newTask}" rescheduled to ${when} — ${reason}`);
+    const staffL = amsGetStaff();
+    const nByName = (n, text) => { const s = staffL.find(x => x.name === n); if (s && s.id !== staff.id) amsNotify(s.id, text, "admin.html?v=tasks"); };
+    if (dueChanged) {
+      iNotify(t, `Task "${newTask}" rescheduled to ${when} — ${reason}`);
+      assignees.forEach(n => nByName(n, `Task "${newTask}" rescheduled to ${when} — ${reason}`));
+      watchers.forEach(n => nByName(n, `Task "${newTask}" rescheduled to ${when} — ${reason}`));
+    } else {
+      assignees.filter(n => !oldPeople.includes(n)).forEach(n => nByName(n, `Assigned to you: "${newTask}"`));
+      watchers.filter(n => !oldWatchers.includes(n)).forEach(n => nByName(n, `You're now watching task "${newTask}"`));
+    }
     nav("?v=tasks");
   }));
   $$ams("[data-iupdate]", el).forEach(b => b.addEventListener("click", async () => {

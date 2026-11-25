@@ -359,6 +359,14 @@ html { scrollbar-gutter: stable; }
 .att-opt.att-ext-opt { color: #15803d; font-weight: 700; }
 .att-empty { padding: 8px 12px; color: #94a3b8; font-size: .8rem; }
 
+/* task checklists */
+.tchk { margin-top: 7px; }
+.tchk-i { display: flex; align-items: flex-start; gap: 7px; padding: 2px 0; font-size: .8rem; font-weight: 400; color: var(--ink); cursor: pointer; }
+.tchk-i input { width: 14px; height: 14px; accent-color: var(--g-active); margin-top: 1px; flex-shrink: 0; }
+.tchk-i.done > span { text-decoration: line-through; color: #94a3b8; }
+.tchk-prog { font-size: .7rem; color: #94a3b8; margin-top: 3px; font-weight: 600; }
+.tchk-inline { margin-top: 6px; }
+
 /* ============ tabs (underline style) ============ */
 .ams-tabs {
   display: flex; gap: 4px; margin: 14px 0 18px; overflow-x: auto;
