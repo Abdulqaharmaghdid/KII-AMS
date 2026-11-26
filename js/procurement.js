@@ -41,7 +41,12 @@ const prQuoteTotal = q => prQLines(q).reduce((s, l) => s + prNum(l.qty) * prNum(
 const prNeedsPo = (total, cur) => total > (PRX.LIMIT[cur] ?? PRX.LIMIT.USD);
 const prLimitText = cur => prMoney(PRX.LIMIT[cur] ?? PRX.LIMIT.USD, cur);
 const prSummary = pr => (pr.items || []).map(i => i.desc).filter(Boolean).join(", ") || "—";
-const prTypeLabel = pr => pr.type === "Other" && pr.typeOther ? `Other — ${pr.typeOther}` : pr.type;
+const prItemType = it => it.type === "Other" && it.typeOther ? `Other — ${it.typeOther}` : it.type;
+const prTypeLabel = pr => {
+  const ts = [...new Set((pr.items || []).map(i => i.type).filter(Boolean))];
+  if (ts.length) return ts.length === 1 ? prItemType(pr.items.find(i => i.type === ts[0])) : `Mixed (${ts.length} types)`;
+  return pr.type === "Other" && pr.typeOther ? `Other — ${pr.typeOther}` : pr.type;
+};
 const prProject = pr => pr.appId ? (pr.projectName || "Applicant project") : `Internal — ${pr.department || "KII"}`;
 /* which PR items are already covered by an accepted quotation */
 const prCoveredSet = pr => { const m = new Set(); prAcceptedAll(pr).forEach(q => (q.covers || []).forEach(i => m.add(i))); return m; };
@@ -254,13 +259,16 @@ function viewProcurement(el) {
 function prRenderForm(el, pr) {
   const apps = amsGetApplicants();
   const preApp = pr ? pr.appId || "" : P.get("app") || "";
-  const items = pr?.items?.length ? pr.items : [{ desc: "", qty: 1, uom: "pcs", unitCost: "", note: "" }];
+  const items = pr?.items?.length ? pr.items : [{ desc: "", type: "", typeOther: "", qty: 1, uom: "pcs", unitCost: "", purpose: "", note: "" }];
   const row = it => `<tr class="pr-item">
     <td><input data-f="desc" required maxlength="200" value="${escA(it.desc || "")}" placeholder="Item or service description"></td>
+    <td><select data-f="type" required><option value="" disabled ${it.type ? "" : "selected"}>— type —</option>${PRX.TYPES.map(t => `<option ${t === (it.type || "") ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <input data-f="typeOther" maxlength="60" class="${it.type === "Other" ? "" : "hidden"}" style="margin-top:4px" placeholder="Specify" value="${escA(it.typeOther || "")}"></td>
     <td><input data-f="qty" type="number" min="0.01" step="any" required value="${escA(it.qty ?? 1)}"></td>
     <td><select data-f="uom">${PRX.UOM.map(u => `<option ${u === it.uom ? "selected" : ""}>${u}</option>`).join("")}</select></td>
     <td><input data-f="unitCost" type="number" min="0" step="any" required value="${escA(it.unitCost ?? "")}"></td>
     <td class="pr-lt">0</td>
+    <td><input data-f="purpose" required maxlength="200" value="${escA(it.purpose || "")}" placeholder="Why this item?"></td>
     <td><input data-f="note" maxlength="200" value="${escA(it.note || "")}"></td>
     <td><button type="button" class="pr-x" data-rm title="Remove item">×</button></td></tr>`;
   const lastReturn = pr?.returns?.[0];
@@ -287,28 +295,20 @@ function prRenderForm(el, pr) {
           <div><label>Email *</label><input name="contactEmail" type="email" required maxlength="120" value="${escA(pr?.contact?.email || staff.email || "")}"></div>
         </div></div>
       </div>
-      <div class="ams-card"><h3>2 · Type of Request</h3>
-        <div class="pr-types">
-          ${PRX.TYPES.map((t, i) => `<label><input type="radio" name="type" value="${t}" ${(pr?.type || PRX.TYPES[0]) === t ? "checked" : ""} ${i ? "" : "required"}> ${t}</label>`).join("")}
-          <input name="typeOther" maxlength="80" class="hidden" placeholder="Please specify" value="${escA(pr?.typeOther || "")}">
-        </div>
-      </div>
-      <div class="ams-card"><h3>3 · Request Detail</h3>
-        <div class="inline-form pr-plain" style="margin-bottom:10px"><label>Purpose of the request *</label>
-          <input name="purpose" required maxlength="300" value="${escA(pr?.purpose || "")}" placeholder="Why are these items needed — e.g. equipping the new lab, field visit supplies"></div>
+      <div class="ams-card"><h3>2 · Request Detail</h3>
         <div class="pr-cur"><label>Currency</label>
           <select name="currency"><option ${pr?.currency === "IQD" ? "" : "selected"}>USD</option><option ${pr?.currency === "IQD" ? "selected" : ""}>IQD</option></select>
           <span class="sub2" id="prCurNote"></span></div>
-        <table class="tbl pr-edit"><thead><tr><th style="width:32%">Item / service description *</th><th style="width:9%">Quantity *</th><th style="width:10%">Unit</th>
-          <th style="width:13%">Estimated unit cost *</th><th style="width:13%">Estimated total</th><th>Note</th><th style="width:34px"></th></tr></thead>
+        <table class="tbl pr-edit"><thead><tr><th style="width:22%">Item / service description *</th><th style="width:13%">Type of request *</th><th style="width:7%">Quantity *</th><th style="width:9%">Unit</th>
+          <th style="width:11%">Estimated unit cost *</th><th style="width:11%">Estimated total</th><th style="width:16%">Purpose *</th><th>Note</th><th style="width:34px"></th></tr></thead>
           <tbody id="prItems">${items.map(row).join("")}</tbody>
-          <tfoot><tr><td colspan="4"><button type="button" class="abtn ghost sm" id="prAddItem">${IC.plus} Add item</button></td>
-            <td colspan="3"><b id="prGrand">0</b><div class="sub2">Estimated total cost</div></td></tr></tfoot></table>
+          <tfoot><tr><td colspan="5"><button type="button" class="abtn ghost sm" id="prAddItem">${IC.plus} Add item</button></td>
+            <td colspan="4"><b id="prGrand">0</b><div class="sub2">Estimated total cost</div></td></tr></tfoot></table>
         <div class="pr-route" id="prRoute"></div>
         <div class="inline-form pr-plain"><label>Note / justification</label>
           <textarea name="note" rows="3" maxlength="1000" placeholder="Why is this needed? Any deadline or preferred specification?">${escA(pr?.note || "")}</textarea></div>
       </div>
-      <div class="ams-card"><h3>4 · Requester E-Signature</h3>
+      <div class="ams-card"><h3>3 · Requester E-Signature</h3>
         <label class="pr-consent"><input type="checkbox" name="agree" required>
           <span>I, <b>${escA(staff.name)}</b>, confirm this request is accurate and necessary, and I sign it electronically. My name, the date and the time are recorded on the PR.</span></label>
         <div style="margin-top:12px;display:flex;gap:8px">
@@ -345,12 +345,14 @@ function prRenderForm(el, pr) {
     }
     recalc();
   };
-  const syncType = () => form.typeOther.classList.toggle("hidden", form.type.value !== "Other");
   form.scope.addEventListener("change", () => syncScope(true));
   form.appId.addEventListener("change", () => syncScope(true));
   form.currency.addEventListener("change", recalc);
-  $$ams('input[name="type"]', form).forEach(r => r.addEventListener("change", syncType));
   body.addEventListener("input", recalc);
+  body.addEventListener("change", (e) => {
+    const sel = e.target.closest('[data-f="type"]');
+    if (sel) $ams('[data-f="typeOther"]', sel.closest(".pr-item"))?.classList.toggle("hidden", sel.value !== "Other");
+  });
   body.addEventListener("click", (e) => {
     if (!e.target.closest("[data-rm]")) return;
     if ($$ams(".pr-item", body).length < 2) return alert("A request needs at least one item.");
@@ -360,17 +362,21 @@ function prRenderForm(el, pr) {
     body.insertAdjacentHTML("beforeend", row({ qty: 1, uom: "pcs" })); recalc();
     $ams(".pr-item:last-child input", body).focus();
   });
-  syncScope(false); syncType();
+  syncScope(false);
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const proj = form.scope.value === "project", a = proj ? apps.find(x => x.id === form.appId.value) : null;
     if (proj && !a) return alert("Please choose the applicant / project.");
-    if (form.type.value === "Other" && !form.typeOther.value.trim()) return alert("Please specify the type of request.");
-    const list = $$ams(".pr-item", body).map(r => ({
-      desc: $ams('[data-f="desc"]', r).value.trim(), qty: prNum($ams('[data-f="qty"]', r).value), uom: $ams('[data-f="uom"]', r).value,
-      unitCost: prNum($ams('[data-f="unitCost"]', r).value), note: $ams('[data-f="note"]', r).value.trim(),
-    })).filter(i => i.desc && i.qty > 0);
+    const list = $$ams(".pr-item", body).map(r => {
+      const t = $ams('[data-f="type"]', r).value;
+      return { desc: $ams('[data-f="desc"]', r).value.trim(), type: t,
+        typeOther: t === "Other" ? $ams('[data-f="typeOther"]', r).value.trim() : "",
+        qty: prNum($ams('[data-f="qty"]', r).value), uom: $ams('[data-f="uom"]', r).value,
+        unitCost: prNum($ams('[data-f="unitCost"]', r).value),
+        purpose: $ams('[data-f="purpose"]', r).value.trim(), note: $ams('[data-f="note"]', r).value.trim() };
+    }).filter(i => i.desc && i.qty > 0);
+    if (list.some(i => i.type === "Other" && !i.typeOther)) return alert("Please specify the type for items marked “Other”.");
     if (!list.length) return alert("Please add at least one item.");
     const now = new Date().toISOString();
     const next = {
@@ -380,8 +386,9 @@ function prRenderForm(el, pr) {
       appId: a ? a.id : "", projectName: a ? `${a.name}${a.applicantName ? " — " + a.applicantName : ""}${a.code ? " (" + a.code + ")" : ""}` : "",
       department: form.department.value.trim(),
       contact: { name: form.contactName.value.trim(), phone: form.contactPhone.value.trim(), email: form.contactEmail.value.trim() },
-      type: form.type.value, typeOther: form.type.value === "Other" ? form.typeOther.value.trim() : "",
-      currency: form.currency.value, purpose: form.purpose.value.trim(), items: list, note: form.note.value.trim(),
+      type: [...new Set(list.map(i => i.type))].length === 1 ? list[0].type : "Mixed",
+      typeOther: [...new Set(list.map(i => i.type))].length === 1 && list[0].type === "Other" ? list[0].typeOther : "",
+      currency: form.currency.value, items: list, note: form.note.value.trim(),
       sigs: { requester: prSign() },
     };
     prSave(next, pr ? "Request revised and resubmitted" : "Purchase request submitted and signed by the requester",
@@ -544,7 +551,7 @@ function viewPr(el) {
         <div><label>Buyer name *</label><input name="buyerName" required value="${escA(staff.name)}"></div>
         <div><label>Buyer contact</label><input name="buyerContact" value="${escA(staff.phone || "")}"></div>
         <div><label>Buyer email</label><input name="buyerEmail" type="email" value="${escA(staff.email || "")}"></div>
-        <div style="grid-column:1/-1"><label>Purpose of the RFQ *</label><input name="purpose" required maxlength="300" value="${escA((pr.purpose || `Quotation for ${prSummary(pr)} — ${prProject(pr)}`).slice(0, 300))}"></div>
+        <div style="grid-column:1/-1"><label>Purpose of the RFQ *</label><input name="purpose" required maxlength="300" value="${escA(([...new Set(pr.items.map(i => i.purpose).filter(Boolean))].join("; ") || `Quotation for ${prSummary(pr)} — ${prProject(pr)}`).slice(0, 300))}"></div>
       </div>
       <label>Items &amp; price (${cur}) <span class="sub2">— tick only the items this supplier is quoting for</span></label>
       <table class="tbl pr-edit"><thead><tr><th style="width:56px">Covers</th><th>Item description</th><th>Specification offered</th><th>Qty</th><th>Unit</th><th>Unit price *</th><th>Delivery / installation fee</th><th>Potential discount</th><th>Total</th></tr></thead><tbody>
@@ -662,11 +669,10 @@ function viewPr(el) {
         ${kv([["PR number", `<b>${escA(pr.no)}</b>`], ["Date", amsFmtDate(pr.createdAt)], ["Applicant / project", escA(prProject(pr))], ["Department", escA(pr.department)]])}
         ${kv([["Contact person", escA(pr.contact.name)], ["Phone", escA(pr.contact.phone)], ["Email", escA(pr.contact.email)], ["Type of request", `<b>${escA(prTypeLabel(pr))}</b>`]])}
       </div>
-      ${pr.purpose ? `<div class="sub2" style="margin-top:6px"><b>Purpose:</b> ${escA(pr.purpose)}</div>` : ""}
-      <table class="tbl" style="margin-top:12px"><thead><tr><th>#</th><th>Item / service description</th><th>Quantity</th><th>Unit</th><th>Estimated cost</th><th>Estimated total</th><th>Note</th></tr></thead><tbody>
-      ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td><b>${escA(it.desc)}</b></td><td>${it.qty}</td><td>${escA(it.uom)}</td><td>${prMoney(it.unitCost, cur)}</td>
-        <td><b>${prMoney(it.qty * it.unitCost, cur)}</b></td><td class="sub2">${escA(it.note || "")}</td></tr>`).join("")}
-      </tbody><tfoot><tr><td colspan="5" style="text-align:right"><b>Estimated total cost</b></td><td colspan="2"><b>${prMoney(prEstTotal(pr), cur)}</b></td></tr></tfoot></table>
+      <table class="tbl" style="margin-top:12px"><thead><tr><th>#</th><th>Item / service description</th><th>Type</th><th>Quantity</th><th>Unit</th><th>Estimated cost</th><th>Estimated total</th><th>Purpose</th><th>Note</th></tr></thead><tbody>
+      ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td><b>${escA(it.desc)}</b></td><td class="sub2">${escA(prItemType(it) || "—")}</td><td>${it.qty}</td><td>${escA(it.uom)}</td><td>${prMoney(it.unitCost, cur)}</td>
+        <td><b>${prMoney(it.qty * it.unitCost, cur)}</b></td><td class="sub2">${escA(it.purpose || "—")}</td><td class="sub2">${escA(it.note || "")}</td></tr>`).join("")}
+      </tbody><tfoot><tr><td colspan="6" style="text-align:right"><b>Estimated total cost</b></td><td colspan="3"><b>${prMoney(prEstTotal(pr), cur)}</b></td></tr></tfoot></table>
       ${pr.note ? `<div class="sub2" style="margin:10px 0"><b>Note:</b> ${escA(pr.note)}</div>` : ""}
       <div class="md-k" style="margin-top:14px">E-signatures</div>${prSigBoxes(prPrSigList(pr))}
     </div>
@@ -952,13 +958,10 @@ function prPrint(kind, pr, quoteId, poId) {
         <tr><th>Applicant / Project Name</th><td>${e(prProject(pr))}</td><th>Department</th><td>${e(pr.department)}</td></tr>
         <tr><th>Contact Person Name</th><td>${e(pr.contact.name)}</td><th>Phone</th><td>${e(pr.contact.phone)}</td></tr>
         <tr><th>Email</th><td colspan="3">${e(pr.contact.email)}</td></tr></tbody></table>
-      <h2>Type of Request</h2>
-      <div class="types">${PRX.TYPES.map(t => `<span><i>${pr.type === t ? "☑" : "☐"}</i> ${t}${t === "Other" ? `: ${pr.type === "Other" ? `<u>${e(pr.typeOther)}</u>` : "__________"}` : ""}</span>`).join("")}</div>
       <h2>Request Detail</h2>
-      <table class="kv"><tbody><tr><th>Purpose of the Request</th><td>${e(pr.purpose || "—")}</td></tr></tbody></table>
-      <table class="it"><thead><tr><th>#</th><th>Item / Service Description</th><th>Quantity</th><th>Unit</th><th>Estimate Cost</th><th>Estimate Total Cost</th><th>Note</th></tr></thead><tbody>
-        ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td>${e(it.desc)}</td><td>${it.qty}</td><td>${e(it.uom)}</td><td>${m(it.unitCost)}</td><td>${m(it.qty * it.unitCost)}</td><td>${e(it.note || "")}</td></tr>`).join("")}
-        </tbody><tfoot><tr><td colspan="5" class="r">Estimate Total Cost</td><td colspan="2"><b>${m(prEstTotal(pr))}</b></td></tr></tfoot></table>
+      <table class="it"><thead><tr><th>#</th><th>Item / Service Description</th><th>Type</th><th>Quantity</th><th>Unit</th><th>Estimate Cost</th><th>Estimate Total Cost</th><th>Purpose</th><th>Note</th></tr></thead><tbody>
+        ${pr.items.map((it, i) => `<tr><td>${i + 1}</td><td>${e(it.desc)}</td><td>${e(prItemType(it) || "—")}</td><td>${it.qty}</td><td>${e(it.uom)}</td><td>${m(it.unitCost)}</td><td>${m(it.qty * it.unitCost)}</td><td>${e(it.purpose || "—")}</td><td>${e(it.note || "")}</td></tr>`).join("")}
+        </tbody><tfoot><tr><td colspan="6" class="r">Estimate Total Cost</td><td colspan="3"><b>${m(prEstTotal(pr))}</b></td></tr></tfoot></table>
       <div class="note"><b>Note:</b> ${e(pr.note || "—")}</div>
       ${accs.length ? accs.map(q => `<div class="note"><b>Selected quotation:</b> ${e(q.no)} — ${e(q.supplier)}, ${m(prQuoteTotal(q))} (items ${(q.covers || []).map(i => "#" + (i + 1)).join(", ")})${prPos(pr).find(p => p.quoteId === q.id) ? ` → Purchase Order ${e(prPos(pr).find(p => p.quoteId === q.id).no)}` : ""}</div>`).join("")
         + `<div class="note">${pr.needsPo ? `Purchase Order(s) required (above ${prLimitText(cur)}).` : `No Purchase Order required (within ${prLimitText(cur)}).`}</div>` : ""}
