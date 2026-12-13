@@ -3,14 +3,17 @@
 Run `.\start.bat` from this folder (or `npm start`). It needs Node.js 22.13+ and no extra packages.
 Keep the window open; press Ctrl+C to stop the server.
 
-- Applicant portal: http://localhost:8090/index.html
-- Staff portal: http://localhost:8090/admin-login.html (first start: `admin@kii.org` / `admin123`, must be changed)
+- Applicant portal: http://localhost:8091/index.html
+- Staff portal: http://localhost:8091/admin-login.html (first start: `admin@kii.org` / `admin123`, must be changed)
 - Phones and other computers on the same network: use the "On your network" address printed by the server.
+- Public demo (browser-only mode, per-visitor data): https://abdulqaharmaghdid.github.io/KII-AMS/
 
 ## Local server (`server/server.cjs`)
 
 - One shared database for every browser and device: `data/kii.db` (SQLite) and uploaded files in `data/files/`.
-  Back up the `data` folder to keep everything; it is excluded from Git.
+  The server backs the whole folder up automatically once a day into `data/backups/` (14 days kept);
+  run `npm run backup` for a manual snapshot. The `data` folder is excluded from Git — keep your own
+  off-machine copies of it for real production use.
 - Sign-up, sign-in and sign-out are checked by the server (HttpOnly session cookies, 5-attempt lockout,
   staff sessions end after 60 minutes of inactivity). Password hashes never leave the server.
 - Each applicant receives only their own account, applications, case record, messages, chat and files.
@@ -23,7 +26,18 @@ Keep the window open; press Ctrl+C to stop the server.
 - `js/server-sync.js` connects the pages to the server. If the pages are opened without the server
   (e.g. a plain static host), everything still works inside that one browser as before.
 
-Email messages are still logged inside the system (no real email is sent yet).
+Email messages are still logged inside the system. Set the `KII_MAIL_URL` environment variable to a
+mail-sending webhook (any service that accepts a JSON POST of `{to, subject, text}`) to send real
+emails for recorded notifications; when unset, nothing leaves the server.
+
+## Deployment
+
+- `fly.toml` + `Dockerfile` run the same server on Fly.io (`fly deploy`; create the `kii_data`
+  volume once: `fly volumes create kii_data --size 1`).
+- The repo's GitHub Pages site serves the static pages in browser-only mode; every push to `main`
+  republishes it automatically.
+- After changing files under `js/` or `css/`, run `npm run bump` so browsers pick up the new
+  versions (`?v=srv-…` tags), then commit and push.
 
 ## Project structure
 

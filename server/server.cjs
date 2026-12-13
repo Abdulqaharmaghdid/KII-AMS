@@ -6,6 +6,7 @@
 process.removeAllListeners("warning"); // node:sqlite prints an "experimental" notice on Node 22
 const http = require("http"), fs = require("fs"), path = require("path"), crypto = require("crypto"), os = require("os"), vm = require("vm");
 const { DatabaseSync } = require("node:sqlite");
+const { autoBackup } = require("./backup.cjs");
 
 const PORT = +process.env.PORT || 8091, HOST = process.env.HOST || "0.0.0.0";
 const ROOT = path.resolve(__dirname, ".."), DATA = process.env.KII_DATA_DIR || path.join(ROOT, "data"), FILES = path.join(DATA, "files");
@@ -37,6 +38,7 @@ const q = {
   sessPut: db.prepare("INSERT INTO sessions (token, kind, subject, created_at, seen_at) VALUES (?, ?, ?, ?, ?)"),
   sessSeen: db.prepare("UPDATE sessions SET seen_at = ? WHERE token = ?"),
   sessDel: db.prepare("DELETE FROM sessions WHERE token = ?"),
+  sessDelSubject: db.prepare("DELETE FROM sessions WHERE subject = ? AND token != ?"),
   sessPurge: db.prepare("DELETE FROM sessions WHERE (kind = 'staff' AND seen_at < ?) OR (kind = 'applicant' AND seen_at < ?)"),
   fileGet: db.prepare("SELECT * FROM files WHERE id = ?"),
   filePut: db.prepare("INSERT INTO files (id, owner, name, type, size, disk, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, name = excluded.name, type = excluded.type, size = excluded.size, disk = excluded.disk"),
@@ -263,7 +265,17 @@ function applyItems(ctx, op, rejected) {
         if (!cur) { next.stage = "Submission Form"; next.workflow = "A"; next.status = next.status === "Inactive" ? "Inactive" : "Active"; }
       }
     }
+    /* a changed password ends every other session of that account (the changer stays signed in) */
+    if ((key === "kii_staff" || key === "kii_users") && cur && next.passHash && next.passHash !== cur.passHash) {
+      const keep = key === "kii_staff" ? ctx.tokens.staff : ctx.tokens.applicant;
+      q.sessDelSubject.run(key === "kii_staff" ? cur.id : lc(cur.email), keep || "");
+    }
     if (i >= 0) list[i] = next; else if (NEWEST_FIRST.has(key)) list.unshift(next); else list.push(next);
+    /* a newly logged staff→applicant message is also emailed when a mail webhook is configured */
+    if (key === "kii_ams_messages" && st && !cur) {
+      const em = /^portal:(.+@.+?)(?:::.+)?$/i.exec(String(item.appId || ""));
+      if (em && (item.subject || item.body)) sendMail(em[1], String(item.subject || "Message from KII"), String(item.body || ""));
+    }
   }
   for (const id of op.remove || []) {
     const i = list.findIndex(x => idOf(x) === lc(id)); if (i < 0) continue;
@@ -351,6 +363,14 @@ function canReadFile(ctx, rec) {
   return rec.owner === ctx.applicant || referencedBy(stateFor(ctx), rec.id);
 }
 const isLocal = req => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress);
+
+/* optional real email: set KII_MAIL_URL to any webhook accepting {to, subject, text} JSON */
+const MAIL_URL = process.env.KII_MAIL_URL || "";
+const sendMail = (to, subject, text) => {
+  if (!MAIL_URL || !to) return;
+  fetch(MAIL_URL, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to, subject, text }) }).catch(e => console.error("Mail hook failed:", e.message));
+};
 
 /* ---------- HTTP ---------- */
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -585,6 +605,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 if (require.main === module) {
+  autoBackup(DATA, console.log);
+  setInterval(() => autoBackup(DATA, console.log), 3600000).unref(); // once a day while the server runs
   server.listen(PORT, HOST, () => {
     const lan = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === "IPv4" && !i.internal).map(i => i.address);
     console.log(`\n  KII server running. Data folder: ${DATA}`);
