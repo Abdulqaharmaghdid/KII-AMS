@@ -146,7 +146,7 @@ if (loginForm) {
       return showAlert("Invalid email or password.");
     }
     KII.clearFails(email);
-    if (!user.passHash) { // migrate legacy plain-text password
+    if (KII.weakPassword(user)) { // migrate legacy / low-iteration password hashes
       const pw = KII.makePassword(password);
       KII.updateUser(user.email, { passHash: pw.hash, passSalt: pw.salt, password: undefined });
     }

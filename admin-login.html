@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Permissions-Policy" content="camera=(self), microphone=(), geolocation=(), payment=(), usb=()">
 <title>Staff Sign In — KII AMS</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
 <link rel="stylesheet" href="css/style.css?v=srv-54">
@@ -48,7 +50,7 @@
 </div>
 
 <script src="js/server-sync.js?v=srv-45"></script>
-<script src="js/common.js?v=srv-54"></script>
+<script src="js/common.js?v=srv-55"></script>
 <script src="js/ams.js?v=srv-45"></script>
 <script>
   amsInit();
@@ -80,7 +82,7 @@
     if (!staff.active)
       return showAlert("Your account has been restricted. Please contact the Administration Manager.");
     KII.clearFails(lockId);
-    if (!staff.passHash) amsUpdateStaff(staff.id, { ...amsPwFields(pass), password: undefined });
+    if (KII.weakPassword(staff)) amsUpdateStaff(staff.id, { ...amsPwFields(pass), password: undefined });
     amsUpdateStaff(staff.id, { lastLogin: new Date().toISOString() });
     amsAudit(staff.name, "Signed in", staff.email);
     amsStaffLogin(staff.id);

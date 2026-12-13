@@ -222,16 +222,26 @@ const KII = {
     }
     return H.map(x => x.toString(16).padStart(8, "0")).join("");
   },
+  /* strong iterated hash: h_i = sha256(h_{i-1} + ":" + salt + ":" + plain) — password and salt
+     re-mixed every round so each iteration needs the secret; iteration count is stored in the
+     hash (s2:N:hex) so work factors can be raised without breaking older records */
+  PW_ITERS: 200000, // ≈2 s in this JS implementation — one-time cost per sign-in or password change
+  _pwHash(salt, plain, iters) {
+    let h = salt + ":" + plain;
+    for (let i = 0; i < iters; i++) h = this.sha256(h + ":" + salt + ":" + plain);
+    return h;
+  },
   makePassword(plain) {
     const salt = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
-    let h = salt + ":" + plain;
-    for (let i = 0; i < 1000; i++) h = this.sha256(h); // key stretching
-    return { salt, hash: h };
+    return { salt, hash: "s2:" + this.PW_ITERS + ":" + this._pwHash(salt, plain, this.PW_ITERS) };
   },
+  weakPassword(record) { return !String(record?.passHash || "").startsWith("s2:"); },
   checkPassword(record, plain) {
     if (!record) return false;
     if (record.passHash && record.passSalt) {
-      let h = record.passSalt + ":" + plain;
+      const m = /^s2:(\d+):([0-9a-f]+)$/i.exec(record.passHash);
+      if (m) return this._pwHash(record.passSalt, plain, +m[1]) === m[2].toLowerCase();
+      let h = record.passSalt + ":" + plain; // legacy 1,000-round chain — upgraded on next sign-in
       for (let i = 0; i < 1000; i++) h = this.sha256(h);
       return h === record.passHash;
     }

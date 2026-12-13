@@ -51,18 +51,22 @@ const json = (key, fallback) => { try { const v = raw(key); return v == null ? f
 const store = (key, value, by) => q.put.run(key, typeof value === "string" ? value : JSON.stringify(value), now(), by || null);
 const lc = s => String(s ?? "").trim().toLowerCase();
 
-/* ---------- passwords (same salted, stretched SHA-256 format as the existing records) ---------- */
+/* ---------- passwords (iterated salted SHA-256; password and salt re-mixed every round) ---------- */
 const sha = s => crypto.createHash("sha256").update(s, "utf8").digest("hex");
+const PW_ITERS = 600000; // native crypto — ≈0.3 s per verification
+const pwHash = (salt, plain, iters) => { let h = salt + ":" + plain; for (let i = 0; i < iters; i++) h = sha(h + ":" + salt + ":" + plain); return h; };
 function makePassword(plain) {
   const salt = crypto.randomBytes(12).toString("hex");
-  let h = salt + ":" + plain; for (let i = 0; i < 1000; i++) h = sha(h);
-  return { passHash: h, passSalt: salt };
+  return { passHash: "s2:" + PW_ITERS + ":" + pwHash(salt, plain, PW_ITERS), passSalt: salt };
 }
+const weakHash = rec => !String(rec?.passHash || "").startsWith("s2:");
 function checkPassword(rec, plain) {
   if (!rec) return false;
   if (rec.passHash && rec.passSalt) {
-    let h = rec.passSalt + ":" + plain; for (let i = 0; i < 1000; i++) h = sha(h);
-    return crypto.timingSafeEqual(Buffer.from(h), Buffer.from(String(rec.passHash).padEnd(h.length).slice(0, h.length)));
+    const m = /^s2:(\d+):([0-9a-f]+)$/i.exec(rec.passHash);
+    let h = rec.passSalt + ":" + plain; // legacy: 1,000 rounds without re-mixing
+    if (m) h = pwHash(rec.passSalt, plain, +m[1]); else for (let i = 0; i < 1000; i++) h = sha(h);
+    return crypto.timingSafeEqual(Buffer.from(h), Buffer.from(String(m ? m[2] : rec.passHash).padEnd(h.length).slice(0, h.length)));
   }
   return rec.password != null && rec.password === plain;
 }
@@ -114,6 +118,7 @@ function endSession(req, res, kind) {
 function addCookie(res, c) { const prev = res.getHeader("Set-Cookie") || []; res.setHeader("Set-Cookie", [...prev, c]); }
 const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && perm === "manage_form");
 const who = ctx => ctx.staff ? "staff:" + ctx.staff.id : ctx.applicant ? "applicant:" + ctx.applicant : "anonymous";
+const BAD_KEY = k => k === "__proto__" || k === "constructor" || k === "prototype"; // never let user input become a magic object key
 
 /* ---------- access rules ---------- */
 const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending"]);
@@ -289,11 +294,11 @@ function applyOps(ctx, ops) {
       for (const [id, thread] of Object.entries(op.set || {})) {
         if (key === "kii_ams_stchat" && !ctx.staff) { rejected.push(key + ":" + id); continue; }
         if (key === "kii_ams_chat" && !ctx.staff && !ownsPortal(id, ctx.applicant)) { rejected.push(key + ":" + id); continue; }
-        const byId = new Map((all[id] || []).map(m => [m.id, m]));
+        const byId = new Map((Array.isArray(all[id]) ? all[id] : []).map(m => [m.id, m]));
         for (const m of Array.isArray(thread) ? thread : []) if (m && m.id && (ctx.staff || !byId.has(m.id))) byId.set(m.id, m);
-        all[id] = [...byId.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        if (!BAD_KEY(id)) all[id] = [...byId.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
       }
-      if (ctx.staff) for (const id of op.remove || []) delete all[id];
+      if (ctx.staff) for (const id of op.remove || []) if (!BAD_KEY(id)) delete all[id];
       store(key, all, who(ctx)); continue;
     }
     if (!canSet(ctx, key)) { rejected.push(key); continue; }
@@ -326,7 +331,8 @@ function applyOps(ctx, ops) {
 
 /* atomic application codes (EDU013 …), unique across every applicant */
 function nextCode(area) {
-  const prefix = shared.areas[area] || "APP", re = new RegExp("^" + prefix + "(\\d+)$");
+  const prefix = Object.hasOwn(shared.areas, String(area)) ? shared.areas[area] : "APP";
+  const re = new RegExp("^" + prefix + "(\\d+)$");
   let max = json("kii_code_counters", {})[prefix] || 0;
   for (const { key, value } of q.all.all()) {
     if (!key.startsWith("kii_app_")) continue;
@@ -400,6 +406,7 @@ async function api(req, res, url) {
     const me = asIdentity(body.as) || who(ctx);
     if (me === "anonymous") return send(res, 401, { error: "Sign in required." });
     const { room } = body;
+    if (BAD_KEY(String(room || ""))) return send(res, 400, { error: "Invalid room." });
     const all = json("kii_chat_reads", {});
     (all[me] = all[me] || {})[String(room || "")] = now();
     store("kii_chat_reads", all, me);
@@ -418,6 +425,11 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, rejected: applyOps(ctx, body.ops) });
   }
   if (route === "POST /api/signup") {
+    /* throttle account creation per source IP: 10 registrations per hour */
+    const regId = "reg:" + (req.socket.remoteAddress || "?"), rl = q.lockGet.get(regId) || { n: 0, until: 0 };
+    if (rl.until <= Date.now()) { rl.n = 0; rl.until = Date.now() + 3600000; }
+    if (++rl.n > 10) { q.lockPut.run(regId, rl.n, rl.until); return send(res, 429, { error: "Too many new accounts from this network. Please try again later." }); }
+    q.lockPut.run(regId, rl.n, rl.until);
     const { user = {}, password = "", invite = "" } = await readJson(req);
     const invCfg = json("kii_invite", {});
     if (invCfg.code && String(invite).trim() !== String(invCfg.code).trim())
@@ -442,7 +454,7 @@ async function api(req, res, url) {
     const users = json("kii_users", []), u = users.find(x => lc(x.email) === lc(email));
     if (!u || !checkPassword(u, password)) { recordFail(id); return send(res, 401, { error: "Invalid email or password." }); }
     q.lockDel.run(id);
-    if (!u.passHash) { Object.assign(u, makePassword(password)); delete u.password; store("kii_users", users, "server"); }
+    if (weakHash(u)) { Object.assign(u, makePassword(password)); delete u.password; store("kii_users", users, "server"); }
     startSession(req, res, "applicant", lc(u.email));
     return send(res, 200, { ok: true });
   }
@@ -454,7 +466,7 @@ async function api(req, res, url) {
     if (!s || !checkPassword(s, password)) { recordFail(id); return send(res, 401, { error: "Invalid staff email or password." }); }
     if (!s.active) return send(res, 403, { error: "Your account has been restricted. Please contact the Administration Manager." });
     q.lockDel.run(id);
-    if (!s.passHash) { Object.assign(s, makePassword(password)); delete s.password; }
+    if (weakHash(s)) { Object.assign(s, makePassword(password)); delete s.password; }
     s.lastLogin = now(); store("kii_staff", staff, "server");
     store("kii_ams_audit", [{ date: now(), by: s.name, action: "Signed in", detail: s.email + (isLocal(req) ? "" : " from " + req.socket.remoteAddress) }, ...json("kii_ams_audit", [])].slice(0, CAPS.kii_ams_audit), "server");
     startSession(req, res, "staff", s.id);
@@ -518,7 +530,8 @@ async function api(req, res, url) {
       });
       if (size < 0) { fs.rmSync(dest, { force: true }); return send(res, 413, { error: "File too large." }); }
       const owner = ctx.applicant || (ctx.staff ? "staff:" + ctx.staff.id : (id.includes("@") ? lc(id.split("/")[0]) : "import"));
-      q.filePut.run(id, owner, decodeURIComponent(String(req.headers["x-file-name"] || "file")).slice(0, 255),
+      let fName = "file"; try { fName = decodeURIComponent(String(req.headers["x-file-name"] || "file")).slice(0, 255); } catch { }
+      q.filePut.run(id, owner, fName,
         String(req.headers["content-type"] || "application/octet-stream").slice(0, 120), size, disk, now());
       return send(res, 200, { ok: true });
     }
@@ -552,10 +565,15 @@ function serveStatic(req, res, url) {
   fs.createReadStream(file).pipe(res);
 }
 
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+  + "font-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 const server = http.createServer(async (req, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=(), payment=(), usb=()");
+  res.setHeader("Content-Security-Policy", CSP);
+  if (isHttps(req)) res.setHeader("Strict-Transport-Security", "max-age=31536000");
   try {
     const url = new URL(req.url, "http://local");
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
