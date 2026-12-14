@@ -11,6 +11,12 @@ if (user) {
     KII.logout();
     window.location.href = "index.html";
   });
+  document.getElementById("darkLink")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const on = !document.documentElement.classList.contains("dark");
+    document.documentElement.classList.toggle("dark", on);
+    localStorage.setItem("kii_dark", on ? "1" : "0");
+  });
 
   if (window.KIIServer) KIIServer.chatIdentity = "applicant:" + user.email;
   KIII.mountSwitcher(document.getElementById("langSwitch"));

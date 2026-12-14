@@ -118,7 +118,7 @@ function initAttPicker(wrap, cfg) {
       (!q || String(s.name).toLowerCase().includes(q) || String(s.email).toLowerCase().includes(q) || String(s.title || s.roleLabel || "").toLowerCase().includes(q)));
     drop.innerHTML =
       (opts.slice(0, 8).map(s =>
-        `<button type="button" class="att-opt" data-v="${escA(valOf(s))}"><b>${escA(s.name)}</b><span>${escA(s.email)}${s.title || s.roleLabel ? " · " + escA(s.title || s.roleLabel) : ""}</span></button>`).join("")
+        `<button type="button" class="att-opt" data-v="${escA(valOf(s))}"><b>${escA(s.name)}</b><span>${escA(s.email)}${s.title || s.roleLabel ? " · " + escA(s.title || s.roleLabel) : ""}${s.ooo ? " · out of office" : ""}</span></button>`).join("")
         || (q ? "" : '<div class="att-empty">No staff available</div>'))
       + (q ? `<button type="button" class="att-opt att-ext-opt" data-v="${escA(input.value.trim())}">＋ Add external “${escA(input.value.trim())}”</button>` : "");
     drop.classList.remove("hidden");
@@ -248,6 +248,12 @@ function renderNotifDrop() {
     else renderBell(), renderNotifDrop();
   }));
 }
+/* dark mode toggle — preference is per-browser and applied before first paint */
+$ams("#darkBtn")?.addEventListener("click", () => {
+  const on = !document.documentElement.classList.contains("dark");
+  document.documentElement.classList.toggle("dark", on);
+  localStorage.setItem("kii_dark", on ? "1" : "0");
+});
 $ams("#bellBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   const d = $ams("#notifDrop");
@@ -682,13 +688,22 @@ function viewApplicants(el) {
         <div class="fb"><label>To</label><input type="date" id="fto" value="${escA(fTo)}"></div>
       </div>
 
+      <div id="bulkBar" class="bulk-bar hidden">
+        <b id="bulkCount">0 selected</b>
+        <select id="bulkAssign" class="task-status"><option value="">Assign to…</option>
+          ${staffNames().map(n => `<option>${escA(n)}</option>`).join("")}</select>
+        <button class="abtn ghost sm" id="bulkCsv">${IC.report} Export selected</button>
+        <button class="abtn ghost sm" id="bulkClear">Clear</button>
+      </div>
       <table class="tbl"><thead><tr>
+        <th style="width:30px"><input type="checkbox" id="selAll" title="Select all"></th>
         <th>Applicant / Project</th><th>Scope</th><th>Category</th><th>Stage</th><th>Status</th>
         <th>Assigned</th><th>Applied</th><th>Progress</th><th>Next step</th><th></th>
       </tr></thead><tbody>
       ${apps.map(a => {
         const nextTask = (a.tasks || []).filter(t => t.status !== "Completed").sort((x, y) => new Date(x.due) - new Date(y.due))[0];
         return `<tr class="clickable" data-go="?v=applicant&id=${encodeURIComponent(a.id)}">
+        <td><input type="checkbox" class="row-sel" data-sel="${escA(a.id)}" title="Select"></td>
         <td class="c-name"><b>${escA(a.name)}</b><div class="sub2">${blindReview() ? "" : escA(a.applicantName || "")}${portalFlag(a)}</div></td>
         <td><span class="scope-badge ${a.inScope ? "scope-in" : "scope-out"}">${a.inScope ? "In scope" : "Out of scope"}</span></td>
         <td>${escA(a.sector || "—")}</td>
@@ -699,7 +714,7 @@ function viewApplicants(el) {
         <td><div class="pbar" style="width:70px"><i style="width:${a.progress}%;background:#22c55e"></i></div><span class="sub2">${a.progress}%</span></td>
         <td>${nextTask ? `<span class="sub2">${escA(nextTask.task)}<br>${amsFmtDate(nextTask.due)}</span>` : '<span class="sub2">—</span>'}</td>
         <td class="act-dots">${IC.dots}</td>
-      </tr>`; }).join("") || '<tr><td colspan="10"><div class="empty-state">No applicants found.</div></td></tr>'}
+      </tr>`; }).join("") || '<tr><td colspan="11"><div class="empty-state">No applicants found.</div></td></tr>'}
       </tbody></table>
     </div>`;
 
@@ -713,13 +728,51 @@ function viewApplicants(el) {
   $ams("#ffrom", el).addEventListener("change", (e) => filterVal("from", e.target.value));
   $ams("#fto", el).addEventListener("change", (e) => filterVal("to", e.target.value));
 
-  $ams("#exportCsv", el).addEventListener("click", () => {
-    downloadCsv("kii-applicants.csv", [
-      ["Applicant", "Project", "Sector", "Scope", "Stage", "Status", "Outcome", "Assigned To", "Applied", "Progress %", "Support Requested", "Approved $", "Spent $"],
-      ...apps.map(a => [a.applicantName || "", a.name, a.sector, a.inScope ? "In scope" : "Out of scope",
-        a.stage, a.status, a.outcome || "", a.assignedToName || "", amsFmtDate(a.appliedDate),
-        a.progress, (a.supportRequested || []).join("; "), a.supportApproved || 0, a.spent || 0]),
-    ]);
+  const csvRows = list => [
+    ["Applicant", "Project", "Sector", "Scope", "Stage", "Status", "Outcome", "Assigned To", "Applied", "Progress %", "Support Requested", "Approved $", "Spent $"],
+    ...list.map(a => [a.applicantName || "", a.name, a.sector, a.inScope ? "In scope" : "Out of scope",
+      a.stage, a.status, a.outcome || "", a.assignedToName || "", amsFmtDate(a.appliedDate),
+      a.progress, (a.supportRequested || []).join("; "), a.supportApproved || 0, a.spent || 0]),
+  ];
+  $ams("#exportCsv", el).addEventListener("click", () => downloadCsv("kii-applicants.csv", csvRows(apps)));
+
+  /* bulk actions: select rows -> assign them all to one staff member, or export just those */
+  const sels = () => $$ams(".row-sel", el).filter(c => c.checked).map(c => c.dataset.sel);
+  const refreshBulk = () => {
+    const n = sels().length;
+    $ams("#bulkCount", el).textContent = n + " selected";
+    $ams("#bulkBar", el).classList.toggle("hidden", !n);
+    $ams("#selAll", el).checked = n > 0 && n === $$ams(".row-sel", el).length;
+  };
+  $ams("#selAll", el).addEventListener("change", (e) => {
+    $$ams(".row-sel", el).forEach(c => c.checked = e.target.checked);
+    refreshBulk();
+  });
+  $$ams(".row-sel", el).forEach(c => c.addEventListener("change", refreshBulk));
+  $ams("#bulkClear", el).addEventListener("click", () => {
+    $$ams(".row-sel", el).forEach(c => c.checked = false);
+    refreshBulk();
+  });
+  $ams("#bulkAssign", el).addEventListener("change", (e) => {
+    const name = e.target.value, ids = sels();
+    if (!name || !ids.length) return;
+    if (!can("edit_applicants")) { alert("You do not have permission to assign applicants."); e.target.value = ""; return; }
+    const ooo = amsIsOOO(name);
+    if (!confirm(`Assign ${ids.length} application(s) to ${name}?${ooo ? `\n\nNote: ${name} is ${ooo}.` : ""}`)) { e.target.value = ""; return; }
+    const all = amsGetApplicants();
+    ids.forEach(id => {
+      const a = all.find(x => x.id === id);
+      if (a) { a.assignedToName = name; touch(a, { icon: "status", title: "Assigned to " + name }); }
+    });
+    amsSaveApplicants(all);
+    amsAudit(staff.name, "Bulk assignment", `${ids.length} application(s) → ${name}`);
+    amsGetStaff().filter(s => s.name === name).forEach(s =>
+      amsNotify(s.id, `${ids.length} application(s) assigned to you by ${staff.name}`, "admin.html?v=applicants&assignee=" + encodeURIComponent(name)));
+    route();
+  });
+  $ams("#bulkCsv", el).addEventListener("click", () => {
+    const ids = new Set(sels());
+    downloadCsv("kii-applicants-selected.csv", csvRows(apps.filter(a => ids.has(a.id))));
   });
 }
 
@@ -1029,7 +1082,7 @@ function viewTasks(el) {
     return `<article class="board-card" data-card="${escA(t.id)}" draggable="${editable(t)}">
     ${chipPriority(t.priority)}<h4>${escA(t.task)}</h4>
     ${t.appId ? `<a href="?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks">${escA(t.appName)}</a>` : ""}
-    ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? "Overdue" : "Due"}: ${amsFmtDate(t.due)}${t.dueTime ? " " + escA(t.dueTime) : ""}${(t.dueHistory || []).length ? ` · ↻ rescheduled ${t.dueHistory.length}×` : ""}</p>` : ""}
+    ${t.due ? `<p class="sub2">${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span class="chip chip-overdue">Overdue</span> ` : "Due: "}${amsFmtDate(t.due)}${t.dueTime ? " " + escA(t.dueTime) : ""}${(t.dueHistory || []).length ? ` · ↻ rescheduled ${t.dueHistory.length}×` : ""}</p>` : ""}
     ${people.length ? `<p class="sub2">👥 ${people.map(escA).join(", ")}</p>` : ""}
     ${(t.watchers || []).length ? `<p class="sub2">👁 ${t.watchers.map(escA).join(", ")}</p>` : ""}
     ${(t.checklist || []).length ? `<div class="tchk tchk-inline">
@@ -1271,6 +1324,7 @@ function viewTasks(el) {
       updates: [...(t.updates || []), { by: staff.name, date: new Date().toISOString(), note, files }],
     });
     if (t.byId !== staff.id) amsNotify(t.byId, `Update on task "${t.task}" by ${staff.name}`, "admin.html?v=tasks");
+    if (note) amsNotifyMentions(note, "admin.html?v=tasks", staff.id);
     nav("?v=tasks");
   }));
 }
@@ -1342,7 +1396,8 @@ function viewChat(el) {
             style="flex:1;min-width:200px;padding:10px 14px;border:1px solid #d6dee6;border-radius:9px;font-family:inherit;font-size:.88rem">
           <label class="abtn ghost sm" style="cursor:pointer" title="Attach file / image / video">📎<input type="file" name="files" multiple class="hidden"></label>
           <button class="abtn">Send</button>
-          <div id="chatPicked" class="chat-picked"></div></form>`
+          <div id="chatPicked" class="chat-picked"></div>
+          <div class="sub2" style="width:100%">Tip: type <b>@name</b> to notify a team member.</div></form>`
         : '<div class="empty-state" style="padding:40px">Select a person, project group or applicant on the left to start chatting.</div>'}
       </div>
     </div>`;
@@ -1391,6 +1446,7 @@ function viewChat(el) {
     } else {
       amsPostStaffChat(cur.room, { fromId: staff.id, fromName: staff.name, text, files });
       if (cur.direct) amsNotify(cur.direct, `Message from ${staff.name}: "${text.slice(0, 60)}"`, `admin.html?v=chat&room=${encodeURIComponent(cur.room)}`);
+      if (text) amsNotifyMentions(text, `admin.html?v=chat&room=${encodeURIComponent(cur.room)}`, staff.id);
       if (cur.grp) {
         cur.grp.members.filter(id => id !== staff.id).forEach(id =>
           amsNotify(id, `${cur.grp.name}: ${staff.name} — "${text.slice(0, 60)}"`, `admin.html?v=chat&room=${encodeURIComponent(cur.room)}`));
@@ -1426,6 +1482,14 @@ function viewEvaluations(el) {
     <div class="page-title">Expert Evaluations</div>
     <div class="page-sub">Technical review queue and completed evaluations</div>
 
+    <div class="ams-card pr-guide"><h3>How evaluations work</h3>
+      <ol>
+        <li><b>Queue</b> — applications in Screening, Committee Review or Pitch appear here until a decision is made.</li>
+        <li><b>Review</b> — open a case and score it on the rubric; declare a conflict of interest instead if needed.</li>
+        <li><b>Average</b> — the committee sees the mean of all completed scores on the Decisions tab.</li>
+        <li><b>Blind review</b> — when enabled in Settings, the applicant's name and identity files are hidden from evaluators.</li>
+      </ol>
+    </div>
     <div class="ams-card"><h3>Awaiting Evaluation (${queue.length})</h3>
       <div class="sub2" style="margin:-6px 0 10px">Cases in Workflow A evaluation stages — open one to submit your assessment.</div>
       <table class="tbl"><thead><tr><th>Applicant / Project</th><th>Sector</th><th>Assigned</th><th>Evaluations</th><th>Your status</th><th>Days waiting</th><th></th></tr></thead><tbody>

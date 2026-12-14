@@ -89,6 +89,7 @@ function viewTeam(el) {
             <span class="avatar-sm">${escA(s.name.split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase())}</span>
             <div style="flex:1;min-width:180px">
               <b>${escA(s.name)}</b> ${!s.active ? '<span class="chip chip-rejected">Restricted</span>' : '<span class="chip chip-active">Active</span>'}
+              ${s.ooo ? `<span class="chip chip-pending">${s.oooUntil ? "On leave until " + amsFmtDate(s.oooUntil) : "Out of office"}</span>` : ""}
               <div class="sub2">${escA(s.email)} · ${escA(s.title || ROLES[s.role]?.label || s.role)}</div>
             </div>
             ${editable ? `
@@ -99,6 +100,7 @@ function viewTeam(el) {
               <button class="abtn ${s.active ? "danger" : ""} sm" data-toggle="${s.id}">
                 ${s.active ? "Restrict" : "Activate"}</button>
               <button class="abtn ghost sm" data-perms="${s.id}">Permissions</button>
+              <button class="abtn ghost sm" data-resetpw="${s.id}">Reset password</button>
               <a class="abtn ghost sm" href="?v=reportdoc&type=staff&id=${encodeURIComponent(s.id)}" target="_blank">Report</a>`
             : '<span class="sub2">(cannot edit)</span>'}
           </div>
@@ -137,6 +139,18 @@ function viewTeam(el) {
 
   $$ams("[data-perms]", el).forEach(b => b.addEventListener("click", () =>
     $ams("#perms-" + b.dataset.perms, el).classList.toggle("hidden")));
+
+  /* forgot-password for staff: an admin issues a temporary password; the member
+     must set a new one at next sign-in (their other sessions end automatically) */
+  $$ams("[data-resetpw]", el).forEach(b => b.addEventListener("click", () => {
+    const s = amsGetStaff().find(x => x.id === b.dataset.resetpw);
+    if (!s) return;
+    const temp = "Kii-" + Math.random().toString(36).slice(2, 8) + Math.floor(Math.random() * 90 + 10);
+    if (!confirm(`Reset ${s.name}'s password?\n\nNew temporary password: ${temp}\n\nThey must set a new password at next sign-in. Their other sessions will be signed out.`)) return;
+    amsUpdateStaff(s.id, { ...amsPwFields(temp), password: undefined, mustChangePassword: true });
+    amsAudit(staff.name, "Password reset issued", s.name + " <" + s.email + ">");
+    alert(`Temporary password for ${s.name}: ${temp}\n\nSend it to them privately — it is shown once and cannot be recovered.`);
+  }));
 
   $$ams("[data-role-id]", el).forEach(sel => sel.addEventListener("change", () => {
     const s = amsGetStaff().find(x => x.id === sel.dataset.roleId);
@@ -296,6 +310,13 @@ function viewSettings(el) {
           <button class="abtn sm" style="margin-top:10px">Update Password</button>
         </form>
       </div>
+      <div class="ams-card"><h3>Out of Office</h3>
+        <form id="oooForm" class="inline-form" style="margin:0">
+          <label class="inline-check"><input type="checkbox" name="ooo" ${staff.ooo ? "checked" : ""}> I am out of office — warn teammates who assign work to me</label>
+          <div><label>Back on (optional)</label><input type="date" name="oooUntil" value="${escA(staff.oooUntil || "")}"></div>
+          <button class="abtn sm" style="margin-top:10px">Save</button>
+        </form>
+      </div>
     </div>
     <div class="ams-card"><h3>Your Permissions</h3>
       <div class="perm-grid">${(staff.perms || []).map(p => `<label>✓ ${PERM_LABELS[p] || p}</label>`).join("") || '<div class="empty-state">No permissions.</div>'}</div>
@@ -328,10 +349,17 @@ function viewSettings(el) {
         <button class="abtn sm" style="margin-top:10px">Save Settings</button>
       </form></div>
       <div class="ams-card"><h3>System Audit Log <span class="sub2">(sign-ins, staff, roles, permissions, settings)</span></h3>
-        <table class="tbl"><thead><tr><th>Date</th><th>By</th><th>Action</th><th>Detail</th></tr></thead><tbody>
-        ${amsGetAudit().slice(0, 100).map(x => `<tr><td class="sub2">${amsFmtDateTime(x.date)}</td><td>${escA(x.by)}</td>
-          <td><b>${escA(x.action)}</b></td><td class="sub2">${escA(x.detail)}</td></tr>`).join("")
-          || '<tr><td colspan="4"><div class="empty-state">No entries yet.</div></td></tr>'}
+        <div class="filter-bar" style="margin-bottom:10px">
+          <div class="fb"><label>By</label><select id="audBy"><option value="">Everyone</option>
+            ${[...new Set(amsGetAudit().map(x => x.by).filter(Boolean))].map(n => `<option>${escA(n)}</option>`).join("")}</select></div>
+          <div class="fb"><label>Action</label><select id="audAct"><option value="">All</option>
+            ${[...new Set(amsGetAudit().map(x => x.action).filter(Boolean))].map(n => `<option>${escA(n)}</option>`).join("")}</select></div>
+          <div class="fb" style="flex:1;min-width:160px"><label>Search detail</label><input type="text" id="audQ" placeholder="e.g. applicant code, email…"></div>
+          <div class="fb"><label>From</label><input type="date" id="audFrom"></div>
+          <div class="fb"><label>To</label><input type="date" id="audTo"></div>
+        </div>
+        <div id="audCount" class="sub2" style="margin-bottom:6px"></div>
+        <table class="tbl"><thead><tr><th>Date</th><th>By</th><th>Action</th><th>Detail</th></tr></thead><tbody id="audBody">
         </tbody></table>
       </div>` : ""}`;
   $ams("#pwForm", el).addEventListener("submit", (e) => {
@@ -346,6 +374,14 @@ function viewSettings(el) {
     alert("Password updated.");
     nav("?v=settings");
   });
+  $ams("#oooForm", el).addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    amsUpdateStaff(staff.id, { ooo: f.ooo.checked, oooUntil: f.ooo.checked ? f.oooUntil.value : "" });
+    staff.ooo = f.ooo.checked; staff.oooUntil = f.ooo.checked ? f.oooUntil.value : "";
+    amsAudit(staff.name, f.ooo.checked ? "Out of office on" : "Out of office off", f.oooUntil.value || "");
+    alert(f.ooo.checked ? "Out of office enabled — teammates will see a warning before assigning you work." : "Out of office cleared.");
+  });
   const sys = $ams("#sysForm", el);
   if (sys) sys.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -359,6 +395,34 @@ function viewSettings(el) {
     alert("Settings saved.");
     route();
   });
+
+  /* audit log filtering — narrows the newest 200 entries client-side */
+  const renderAudit = () => {
+    const body = $ams("#audBody", el);
+    if (!body) return;
+    const by = $ams("#audBy", el).value, act = $ams("#audAct", el).value,
+      q = $ams("#audQ", el).value.trim().toLowerCase(),
+      from = $ams("#audFrom", el).value, to = $ams("#audTo", el).value;
+    const rows = amsGetAudit().slice(0, 200).filter(x => {
+      if (by && x.by !== by) return false;
+      if (act && x.action !== act) return false;
+      if (q && !String(x.detail || "").toLowerCase().includes(q)
+              && !String(x.action || "").toLowerCase().includes(q)) return false;
+      const day = String(x.date || "").slice(0, 10);
+      if (from && day < from) return false;
+      if (to && day > to) return false;
+      return true;
+    });
+    $ams("#audCount", el).textContent = `${rows.length} of ${amsGetAudit().length} entries`;
+    body.innerHTML = rows.map(x => `<tr><td class="sub2">${amsFmtDateTime(x.date)}</td><td>${escA(x.by)}</td>
+      <td><b>${escA(x.action)}</b></td><td class="sub2">${escA(x.detail)}</td></tr>`).join("")
+      || '<tr><td colspan="4"><div class="empty-state">No matching entries.</div></td></tr>';
+  };
+  ["audBy", "audAct", "audQ", "audFrom", "audTo"].forEach(id => {
+    const f = $ams("#" + id, el);
+    if (f) f.addEventListener(f.tagName === "SELECT" ? "change" : "input", renderAudit);
+  });
+  renderAudit();
 }
 
 /* ---------- application form builder (Master Admin) ---------- */
@@ -588,4 +652,4 @@ function viewFormBuilder(el) {
     }
   }));
 }
-
+

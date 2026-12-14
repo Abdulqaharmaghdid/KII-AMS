@@ -154,3 +154,74 @@ if (loginForm) {
     window.location.href = "dashboard.html";
   });
 }
+
+/* ---------- Forgot password (6-digit code — emailed when a mail hook is
+   configured on the server, otherwise shown on screen in this demo) ---------- */
+const forgotForm = document.getElementById("forgotForm");
+if (forgotForm) {
+  const loginBox = document.getElementById("loginForm");
+  const s1 = document.getElementById("fpStep1"), s2 = document.getElementById("fpStep2");
+  const devBox = document.getElementById("fpDevCode");
+  let fpEmail = "";
+
+  document.getElementById("forgotLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    loginBox.classList.add("hidden"); forgotForm.classList.remove("hidden");
+    s1.classList.remove("hidden"); s2.classList.add("hidden"); devBox.classList.add("hidden");
+    document.getElementById("alert").classList.add("hidden");
+  });
+  document.getElementById("fpBack").addEventListener("click", (e) => {
+    e.preventDefault();
+    forgotForm.classList.add("hidden"); loginBox.classList.remove("hidden");
+    document.getElementById("alert").classList.add("hidden");
+  });
+
+  const newCode = () => String(Math.floor(Math.random() * 1000000)).padStart(6, "0");
+  const codeHash = (salt, code) => KII.sha256(salt + ":" + code);
+
+  forgotForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    fpEmail = document.getElementById("fpEmail").value.trim();
+    if (!fpEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fpEmail))
+      return showAlert("Please enter a valid email address.");
+    if (window.KIIServer?.enabled) {
+      const r = await KIIServer.post("/api/forgot", { email: fpEmail });
+      if (!r.ok) return showAlert(r.json.error || "Could not send the code. Please try again.");
+      if (r.json.devCode) { // no mail service configured — the demo shows the code it would have emailed
+        devBox.textContent = `Demo mode — no email service is connected, so your reset code is: ${r.json.devCode}`;
+        devBox.classList.remove("hidden");
+      }
+    } else {
+      const u = KII.findUser(fpEmail); // same response whether the account exists or not
+      if (u) {
+        const code = newCode();
+        KII.updateUser(u.email, { resetHash: codeHash(u.passSalt || "", code), resetExp: Date.now() + 30 * 60000 });
+        devBox.textContent = `Demo mode — no email service is connected, so your reset code is: ${code}`;
+        devBox.classList.remove("hidden");
+      }
+    }
+    s1.classList.add("hidden"); s2.classList.remove("hidden");
+    showAlert("If an account exists for that email, a reset code has been sent. It expires in 30 minutes.", true);
+  });
+
+  document.getElementById("fpResetBtn").addEventListener("click", async () => {
+    const code = document.getElementById("fpCode").value.trim();
+    const pw = document.getElementById("fpPassword").value;
+    const pw2 = document.getElementById("fpPassword2").value;
+    if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw))
+      return showAlert("Password must be at least 8 characters and include letters and numbers.");
+    if (pw !== pw2) return showAlert("Passwords do not match.");
+    if (window.KIIServer?.enabled) {
+      const r = await KIIServer.post("/api/reset", { email: fpEmail, code, password: pw });
+      if (!r.ok) return showAlert(r.json.error || "Invalid or expired reset code.");
+    } else {
+      const u = KII.findUser(fpEmail);
+      if (!u || !u.resetHash || !u.resetExp || u.resetExp < Date.now() || codeHash(u.passSalt || "", code) !== u.resetHash)
+        return showAlert("Invalid or expired reset code. Please request a new one.");
+      const p = KII.makePassword(pw);
+      KII.updateUser(u.email, { passHash: p.hash, passSalt: p.salt, password: undefined, resetHash: undefined, resetExp: undefined });
+    }
+    showAlert("Password updated. Please sign in with your new password.", true);
+    forgotForm.classList.add("hidden"); loginBox.classList.remove("hidden");
+  });
+}

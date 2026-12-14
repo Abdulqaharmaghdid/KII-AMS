@@ -515,6 +515,29 @@ function amsNotifyRole(role, text, link) {
 }
 function amsNotifsFor(staffId) { return amsGetNotifs().filter(n => n.staffId === staffId); }
 function amsUnreadCount(staffId) { return amsNotifsFor(staffId).filter(n => !n.read).length; }
+/* @mention support — "@Full Name" or "@Firstname" anywhere in free text pings that staff member */
+/* out-of-office check by staff name (assignment UIs store names, not ids) */
+function amsIsOOO(name) {
+  const s = amsGetStaff().find(x => x.name === name || x.email === name);
+  if (!s || !s.ooo) return null;
+  return s.oooUntil ? "on leave until " + amsFmtDate(s.oooUntil) : "out of office";
+}
+/* @mention support — "@Full Name" or "@Firstname" anywhere in free text pings that staff member */
+function amsMentionedStaff(text) {
+  const t = String(text || "").toLowerCase();
+  if (!t.includes("@")) return [];
+  return amsGetStaff().filter(s => s.active !== false &&
+    ("@" + String(s.name || "").toLowerCase() === t || t.includes("@" + String(s.name || "").toLowerCase())
+      || t.includes("@" + String(s.name || "").split(" ")[0].toLowerCase())));
+}
+function amsNotifyMentions(text, link, exceptId) {
+  const seen = new Set();
+  for (const s of amsMentionedStaff(text)) {
+    if (s.id === exceptId || seen.has(s.id)) continue;
+    seen.add(s.id);
+    amsNotify(s.id, `You were mentioned: "${String(text).slice(0, 80)}"`, link);
+  }
+}
 function amsMarkRead(id) {
   const l = amsGetNotifs();
   const n = l.find(x => x.id === id);

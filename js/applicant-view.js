@@ -59,6 +59,7 @@ function viewApplicant(el) {
       </div>
       <div class="actions">
         ${can("view_reports") ? `<a class="abtn ghost sm" href="?v=reportdoc&type=applicant&id=${encodeURIComponent(a.id)}" target="_blank">${IC.report} Full Report</a>` : ""}
+        ${a.outcome ? `<a class="abtn ghost sm" href="#" id="letterBtn2">${IC.doc} Decision Letter</a>` : ""}
         ${canDecide && next ? `<button class="abtn sm" id="advanceBtn">Advance to “${escA(next)}”</button>` : ""}
         ${canDecide && needsB ? `<button class="abtn sm" id="toBBtn">Start Workflow B — Support Planning</button>` : ""}
         ${canDecide ? `<select id="stateSel" class="task-status" title="Workflow state">
@@ -75,6 +76,7 @@ function viewApplicant(el) {
     ${tab === "overview" ? workflowStepper(a) : ""}
     <div id="tabBody"></div>`;
 
+  $ams("#letterBtn2")?.addEventListener("click", (e) => { e.preventDefault(); printDecisionLetter(a); });
   const adv = $ams("#advanceBtn");
   if (adv) adv.addEventListener("click", () => {
     if (a.stage === "Pitch & Expert Evaluation" && !(a.evaluations || []).some(e => e.status === "Completed")
@@ -101,6 +103,8 @@ function viewApplicant(el) {
   const asg = $ams("#assignSel");
   if (asg) asg.addEventListener("change", () => {
     const name = asg.value;
+    const ooo = name && amsIsOOO(name);
+    if (ooo && !confirm(`${name} is ${ooo}. Assign this case to them anyway?`)) { asg.value = a.assignedToName || ""; return; }
     a.assignedToName = name || null;
     touch(a, { icon: "status", title: "Case assigned", desc: name ? `Assigned to ${name}` : "Unassigned" });
     if (name) {
@@ -163,7 +167,8 @@ function tabOverview(a, body) {
         : { label: m.title, sub: m.status + (m.due ? " · " + amsFmtDate(m.due) : ""), done: m.status === "Approved" }))}
       <div class="case-table"><table class="tbl"><thead><tr><th>ID</th><th>Milestone</th><th>Status</th><th>${evaluation ? "Responsible" : "Target date"}</th></tr></thead><tbody>
       ${milestones.map((m,i) => `<tr><td>${evaluation ? "A" : "B"}-M${i+1}</td><td><b>${escA(evaluation ? m.label : m.title)}</b></td>
-        <td>${evaluation ? `<label><input type="checkbox" data-ms="${m.id}" aria-label="${escA(m.label)}" ${m.done ? "checked" : ""} ${can("edit_applicants") || can("manage_tasks") ? "" : "disabled"}> ${m.done ? "Completed" : "Pending"}</label>${m.done && m.date ? `<small class="sub2">${amsFmtDate(m.date)}</small>` : ""}` : chipStatus(m.status)}</td><td>${evaluation ? escA(m.owner) : amsFmtDate(m.due)}</td></tr>`).join("") || '<tr><td colspan="4">No milestones planned yet.</td></tr>'}
+        <td>${evaluation ? `<label><input type="checkbox" data-ms="${m.id}" aria-label="${escA(m.label)}" ${m.done ? "checked" : ""} ${can("edit_applicants") || can("manage_tasks") ? "" : "disabled"}> ${m.done ? "Completed" : "Pending"}</label>${m.done && m.date ? `<small class="sub2">${amsFmtDate(m.date)}</small>` : ""}` : chipStatus(m.status)}</td><td>${evaluation ? escA(m.owner)
+          : (!evaluation && m.due && daysUntil(m.due) < 0 && m.status !== "Approved" ? `<span class="chip chip-overdue">Overdue</span> ${amsFmtDate(m.due)}` : amsFmtDate(m.due))}</td></tr>`).join("") || '<tr><td colspan="4">No milestones planned yet.</td></tr>'}
       </tbody></table></div></section>
       <aside class="ams-card insight-note"><div class="insight-kicker">Workflow ${amsWorkflow(a)}</div><h3>${evaluation ? "Handover to Project Support" : "Delivery & follow-up"}</h3>
         <p>${evaluation ? "An authorized approval moves this case into Support Planning. Conditions, if any, carry forward." : "Use milestone reports and the activity history to follow delivery and review outstanding work."}</p>
@@ -373,6 +378,7 @@ function tabActivity(a, body) {
           <div><label>Type</label><select name="icon"><option value="note">Note</option><option value="meet">Meeting</option><option value="doc">Document</option><option value="status">Status</option></select></div>
         </div>
         <label>Description</label><textarea name="desc" rows="2"></textarea>
+        <div class="sub2">Tip: type <b>@name</b> to notify a team member.</div>
         <button class="abtn sm" style="margin-top:10px">Add Activity</button>
       </form>
       <div class="feed">${(a.activities || []).map((x, i) => `
@@ -388,6 +394,7 @@ function tabActivity(a, body) {
     e.preventDefault();
     const f = e.target;
     touch(a, { icon: f.icon.value, title: f.title.value, desc: f.desc.value });
+    amsNotifyMentions(f.title.value + " " + f.desc.value, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=activity`, staff.id);
     saveAndReload(a);
   });
   $$ams("[data-edit]", body).forEach(b => b.addEventListener("click", () => {
@@ -639,7 +646,7 @@ function tabTasks(a, body) {
               : `<span class="sub2">${escA(f.name)}</span>`).join(" · ")}
           </div>` : ""}</td><td class="sub2">${escA(t.desc || "")}</td>
         <td>${tpeople.map(n => n === "Applicant" ? '<span class="chip" style="background:#ede9fe;color:#5b21b6">Applicant</span>' : escA(n)).join(", ") || "—"}</td>
-        <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span style="color:#dc2626">${amsFmtDate(t.due)}</span>` : amsFmtDate(t.due)}${t.dueTime ? ` <span class="sub2">${escA(t.dueTime)}</span>` : ""}
+        <td>${daysUntil(t.due) < 0 && t.status !== "Completed" ? `<span class="chip chip-overdue">Overdue</span> ${amsFmtDate(t.due)}` : amsFmtDate(t.due)}${t.dueTime ? ` <span class="sub2">${escA(t.dueTime)}</span>` : ""}
           ${(t.dueHistory || []).length ? `<div class="sub2" title="${escA(t.dueHistory.map(h => `${amsFmtDate(h.date)} — ${h.by}: ${amsFmtDate(h.from)}${h.fromTime ? " " + h.fromTime : ""} → ${amsFmtDate(h.to)}${h.toTime ? " " + h.toTime : ""}${h.reason ? " — " + h.reason : ""}`).join("\n"))}">↻ Rescheduled ${t.dueHistory.length}×${t.dueHistory[t.dueHistory.length - 1].reason ? " — " + escA(t.dueHistory[t.dueHistory.length - 1].reason) : ""}</div>` : ""}</td>
         <td>${chipStatus(t.status)}</td><td>${chipPriority(t.priority)}</td>
         <td>${can("manage_tasks") ? `<div style="display:flex;gap:6px;align-items:center">
@@ -802,6 +809,14 @@ function tabMilestones(a, body) {
       ${statCard("#0f766e", "#ccfbf1", IC.money, amsMoney(released), "Tranches released", "of " + amsMoney(planned) + " planned")}
     </div>
     ${plan ? `<div class="ams-card"><h3>Applicant's proposed 12-month plan</h3><div class="sub2" style="white-space:pre-wrap">${escA(plan)}</div></div>` : ""}
+    <div class="ams-card pr-guide"><h3>How milestones work</h3>
+      <ol>
+        <li><b>Plan</b> — staff define deliverables, due dates and an optional funding tranche for each milestone.</li>
+        <li><b>Report</b> — the applicant submits a progress report from their portal when a milestone is reached.</li>
+        <li><b>Review</b> — staff approve the report (releasing the tranche) or send it back with changes.</li>
+        <li><b>Overdue</b> — an unapproved milestone past its due date is flagged red here and on the dashboard.</li>
+      </ol>
+    </div>
     <div class="ams-card">
       <div class="page-head-row"><div><h3 style="margin:0">Project Milestones</h3>
         <div class="page-sub" style="margin:3px 0 0">Each tranche is released only after the applicant's progress report is approved.</div></div>
@@ -819,7 +834,7 @@ function tabMilestones(a, body) {
       <table class="tbl"><thead><tr><th>Milestone</th><th>Due</th><th>Tranche</th><th>Status</th><th>Progress report</th>${canManage ? "<th>Actions</th>" : ""}</tr></thead><tbody>
       ${list.map(m => `<tr>
         <td><b>${escA(m.title)}</b>${m.deliverable ? `<div class="sub2">Evidence: ${escA(m.deliverable)}</div>` : ""}</td>
-        <td>${m.status !== "Approved" && daysUntil(m.due) < 0 ? `<span style="color:#dc2626">${amsFmtDate(m.due)}</span>` : amsFmtDate(m.due)}</td>
+        <td>${m.status !== "Approved" && daysUntil(m.due) < 0 ? `<span class="chip chip-overdue">Overdue</span> ${amsFmtDate(m.due)}` : amsFmtDate(m.due)}</td>
         <td>${amsMoney(m.tranche)}</td>
         <td><span class="chip ${MS_CHIP[m.status] || "chip-stage"}">${escA(m.status)}</span></td>
         <td class="sub2">${m.report ? `${escA(m.report.text)}<br><i>${amsFmtDate(m.report.date)}</i>` : "—"}
@@ -1443,6 +1458,58 @@ function syncFin(a) {
 const nextPrId = (a, prefix) => prefix + "-" + new Date().getFullYear() + "-" +
   String((a.procurement || []).filter(p => String(p.id).startsWith(prefix)).length + 1).padStart(3, "0");
 
+/* printable decision letter on KII letterhead — approval, conditional or rejection */
+function printDecisionLetter(a) {
+  const oc = a.outcome || "Pending Decision";
+  const d = (a.decisions || [])[0] || {};
+  const approved = APPROVED_OUTCOMES.includes(oc);
+  const rejected = ["Rejected", "Out of Scope"].includes(oc);
+  const bodyText = approved
+    ? `We are pleased to inform you that your project <b>${escA(a.name)}</b> has been <b>${escA(oc.toLowerCase())}</b> under the KII Innovation Program.`
+    : rejected
+    ? `After careful review, we regret to inform you that your project <b>${escA(a.name)}</b> has not been selected for support under the KII Innovation Program${oc === "Out of Scope" ? ", as it falls outside the program's scope" : ""}.`
+    : `This letter confirms the decision <b>${escA(oc)}</b> for your project <b>${escA(a.name)}</b> under the KII Innovation Program.`;
+  const conds = (a.conditions || []).map(c => `<li>${escA(c.text)}</li>`).join("");
+  const w = window.open("", "_blank");
+  if (!w) return alert("Please allow pop-ups to print the letter.");
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Decision letter — ${escA(a.name)}</title>
+  <style>
+    body{font:14px/1.7 'Segoe UI',Arial,sans-serif;color:#14202b;margin:0;padding:40px 48px}
+    .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #166e4a;padding-bottom:14px}
+    .hd img{height:56px}.hd .rt{text-align:right;font-size:12px;color:#64748b}
+    .ref{display:flex;justify-content:space-between;margin:26px 0;font-size:.85rem;color:#475569}
+    h1{font-size:1.3rem;color:#0a2c1e;margin:24px 0 14px}
+    .box{border:1.5px solid ${approved ? "#166e4a" : rejected ? "#dc2626" : "#b45309"};border-radius:10px;padding:18px 22px;margin:18px 0;background:${approved ? "#f0faf4" : rejected ? "#fef2f2" : "#fffbeb"}}
+    .box b{color:${approved ? "#166e4a" : rejected ? "#dc2626" : "#b45309"}}
+    ol{margin:8px 0 8px 22px}
+    .sigs{display:flex;gap:60px;margin-top:80px}.sig{flex:1;border-top:1.5px solid #14202b;padding-top:8px;font-size:.82rem;color:#475569}
+    .sig b{display:block;font-size:.95rem;color:#14202b}
+    .foot{margin-top:44px;border-top:1px solid #e2e8f0;padding-top:10px;font-size:.72rem;color:#94a3b8;text-align:center}
+    @media print{body{padding:14mm}.printbtn{display:none}}
+    .printbtn{margin-top:26px;padding:10px 26px;background:#166e4a;color:#fff;border:0;border-radius:8px;font-size:.9rem;cursor:pointer}
+  </style></head><body>
+  <div class="hd"><img src="${location.origin}/asset/kii_logocl.png" alt="KII">
+    <div class="rt">Kurdistan Innovation Institute<br>Innovation Program — Official Decision</div></div>
+  <div class="ref"><span>Ref: ${escA(a.applicantCode || a.id)}</span><span>Date: ${amsFmtDate(new Date().toISOString())}</span></div>
+  <div>To: <b>${escA(a.applicantName || "Applicant")}</b><br>Project: <b>${escA(a.name)}</b></div>
+  <h1>Decision Notification Letter</h1>
+  <p>Dear ${escA(a.applicantName || "Applicant")},</p>
+  <p>Thank you for your application to the KII Innovation Program. ${bodyText}</p>
+  <div class="box"><b>Decision:</b> ${escA(oc)}${d.by ? `<div style="font-size:.85rem;margin-top:6px">Recorded by ${escA(d.by)} on ${amsFmtDate(d.date)}</div>` : ""}</div>
+  ${d.notes ? `<p><b>Notes:</b> ${escA(d.notes).replace(/\n/g, "<br>")}</p>` : ""}
+  ${conds ? `<p><b>${oc === "Conditionally Approved" ? "Conditions of approval:" : "Conditions:"}</b></p><ol>${conds}</ol>` : ""}
+  ${approved ? `<p>Our team will contact you shortly to begin the support planning phase. Congratulations and welcome to the program.</p>` : ""}
+  ${rejected ? `<p>This decision does not prevent you from applying again in a future call. We wish you success with your innovation journey.</p>` : ""}
+  <p>Sincerely,</p>
+  <div class="sigs">
+    <div class="sig"><b>${escA(staff?.name || "")}</b>Program Officer</div>
+    <div class="sig"><b></b>Applicant acknowledgement (signature &amp; date)</div>
+  </div>
+  <button class="printbtn" onclick="window.print()">Print letter</button>
+  <div class="foot">Kurdistan Innovation Institute — ${escA(a.applicantCode || a.id)} — generated ${amsFmtDateTime(new Date().toISOString())}</div>
+  </body></html>`);
+  w.document.close();
+}
 /* printable PR / PO document on KII letterhead */
 function printProcDoc(a, p) {
   const devArea = a.application?.instruction?.devArea || a.application?.innovation?.sector || "";
@@ -1662,7 +1729,10 @@ function tabDecisions(a, body) {
     ${workflowStepper(a)}
     <div class="ams-card">
       <div class="page-head-row"><h3 style="margin:0">Decisions</h3>
-        ${can("make_decisions") ? `<button class="abtn sm" id="toggleDecForm">${IC.plus} Record Decision</button>` : ""}</div>
+        <div style="display:flex;gap:8px">
+          ${a.outcome ? `<a class="abtn ghost sm" href="#" id="letterBtn">${IC.doc} Decision Letter</a>` : ""}
+          ${can("make_decisions") ? `<button class="abtn sm" id="toggleDecForm">${IC.plus} Record Decision</button>` : ""}
+        </div></div>
       ${avg != null ? `<div class="sub2" style="margin-top:6px">Evaluation summary: <b>${avg.toFixed(0)}/100</b> average from ${evals.length} evaluation(s) —
         <a href="?v=applicant&id=${encodeURIComponent(a.id)}&tab=evaluations">view details</a></div>` : ""}
       <div id="decFormWrap" class="hidden" style="margin-top:12px">${can("make_decisions") ? `<form id="decForm" class="inline-form">
@@ -1697,6 +1767,7 @@ function tabDecisions(a, body) {
     </div>`;
   const tg = $ams("#toggleDecForm", body);
   if (tg) tg.addEventListener("click", () => $ams("#decFormWrap", body).classList.toggle("hidden"));
+  $ams("#letterBtn", body)?.addEventListener("click", (e) => { e.preventDefault(); printDecisionLetter(a); });
   const f = $ams("#decForm", body);
   if (f) {
     f.type.addEventListener("change", () => {
@@ -1782,7 +1853,7 @@ function msFlowStrip(items) { // items: [{label, sub, done, cur?}]
 function staffNameOpts(current) {
   const names = [...new Set(amsGetStaff().filter(s => s.active !== false).map(s => s.name || s.email).filter(Boolean))];
   const opts = [`<option value="">— Assign staff —</option>`]
-    .concat(names.map(n => `<option value="${escA(n)}" ${n === current ? "selected" : ""}>${escA(n)}</option>`));
+    .concat(names.map(n => `<option value="${escA(n)}" ${n === current ? "selected" : ""}>${escA(n)}${amsIsOOO(n) ? " — on leave" : ""}</option>`));
   if (current && !names.includes(current)) opts.push(`<option value="${escA(current)}" selected>${escA(current)}</option>`);
   return opts.join("");
 }
@@ -1923,4 +1994,4 @@ function tabChat(a, body) {
     saveAndReload(a);
   });
 }
-
+

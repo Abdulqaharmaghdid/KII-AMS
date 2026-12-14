@@ -497,6 +497,40 @@ async function api(req, res, url) {
     for (const k of kind === "staff" || kind === "applicant" ? [kind] : ["applicant", "staff"]) endSession(req, res, k);
     return send(res, 200, { ok: true });
   }
+  /* forgot password: issue a 6-digit reset code (30 min, 5/hour per IP).
+     The code goes to the webhook email when KII_MAIL_URL is set and is always
+     logged to kii_ams_messages so staff can relay it; with no mail configured
+     the code is also returned so the self-contained demo can show it. */
+  if (route === "POST /api/forgot") {
+    const id = "fp:" + (req.socket.remoteAddress || "?"), rl = q.lockGet.get(id) || { n: 0, until: 0 };
+    if (rl.until <= Date.now()) { rl.n = 0; rl.until = Date.now() + 3600000; }
+    if (++rl.n > 5) { q.lockPut.run(id, rl.n, rl.until); return send(res, 429, { error: "Too many reset requests. Please try again later." }); }
+    q.lockPut.run(id, rl.n, rl.until);
+    const { email = "" } = await readJson(req);
+    const users = json("kii_users", []), u = users.find(x => lc(x.email) === lc(email));
+    if (!u) return send(res, 200, { ok: true }); // do not reveal whether the account exists
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+    u.resetHash = sha(u.passSalt + ":" + code); u.resetExp = Date.now() + 30 * 60000;
+    store("kii_users", users, "server");
+    const body = `Your KII password reset code is ${code}. It expires in 30 minutes. If you did not ask for this, ignore this message.`;
+    sendMail(u.email, "KII account — password reset code", body);
+    store("kii_ams_messages", [{ id: "msg_" + crypto.randomBytes(4).toString("hex"), date: now(), appId: "portal:" + u.email,
+      to: u.email, subject: "Password reset code", body, tpl: "system", by: "system" }, ...json("kii_ams_messages", [])].slice(0, CAPS.kii_ams_messages), "server");
+    return send(res, 200, { ok: true, ...(MAIL_URL ? {} : { devCode: code }) });
+  }
+  if (route === "POST /api/reset") {
+    const { email = "", code = "", password = "" } = await readJson(req);
+    const users = json("kii_users", []), u = users.find(x => lc(x.email) === lc(email));
+    const bad = () => send(res, 400, { error: "Invalid or expired reset code. Please request a new one." });
+    if (!u || !u.resetHash || !u.resetExp || u.resetExp < Date.now()) return bad();
+    if (sha(u.passSalt + ":" + String(code).trim()) !== u.resetHash) return bad();
+    if (String(password).length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password))
+      return send(res, 400, { error: "Password must be at least 8 characters and include letters and numbers." });
+    Object.assign(u, makePassword(password)); delete u.password; delete u.resetHash; delete u.resetExp;
+    store("kii_users", users, "server");
+    q.sessDelSubject.run(lc(u.email), "");
+    return send(res, 200, { ok: true });
+  }
   if (route === "POST /api/code") {
     if (!ctx.applicant && !ctx.staff) return send(res, 401, { error: "Please sign in." });
     const { area } = await readJson(req);
