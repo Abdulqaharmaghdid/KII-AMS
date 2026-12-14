@@ -37,6 +37,12 @@ function viewApplicant(el) {
   const next = amsNextStage(a);
   const needsB = amsWorkflow(a) === "A" && APPROVED_OUTCOMES.includes(a.outcome);
   const canDecide = can("edit_applicants") && !isDraft(a) && !a.portalData?.withdrawn && !amsIsTerminal(a);
+  /* possible duplicates: same passport (strong) or same full name under a different email */
+  const dupes = blindReview() ? [] : amsGetApplicants().filter(x => x.id !== a.id && (
+    (a.applicantInfo?.passport && x.applicantInfo?.passport &&
+      String(x.applicantInfo.passport).replace(/\s/g, "").toLowerCase() === String(a.applicantInfo.passport).replace(/\s/g, "").toLowerCase()) ||
+    (a.applicantName && x.applicantName && String(x.applicantName).trim().toLowerCase() === String(a.applicantName).trim().toLowerCase() &&
+      String(x.applicantEmail || "").toLowerCase() !== String(a.applicantEmail || "").toLowerCase())));
 
   el.innerHTML = `
     <div class="crumbs"><a href="?v=applicants">Applicants</a><span class="sep">›</span><b>${escA(a.name)}</b></div>
@@ -46,8 +52,10 @@ function viewApplicant(el) {
         <h2>${escA(a.name)} ${chipStatus(a.status)}
           ${a.outcome ? `<span class="chip" style="background:${OUTCOME_COLORS[a.outcome]}22;color:${OUTCOME_COLORS[a.outcome]}">${a.outcome}</span>` : ""}
           <span class="scope-badge ${a.inScope ? "scope-in" : "scope-out"}">${a.inScope ? "In scope" : "Out of scope"}</span>
+          ${a.archived ? '<span class="chip chip-inactive">Archived</span>' : ""}
         </h2>
         <div class="tag">${escA(a.tagline || "")}${a.applicantName && !blindReview() ? " — " + escA(a.applicantName) : ""}</div>
+        ${dupes.length ? `<div class="sub2" style="margin:6px 0 0;color:#b45309">⚠ Possible duplicate — also filed by ${dupes.map(d => `<a href="?v=applicant&id=${encodeURIComponent(d.id)}">${escA(d.name)}</a>`).join(", ")}${a.applicantInfo?.passport && dupes.some(d => String(d.applicantInfo?.passport || "").replace(/\s/g, "").toLowerCase() === String(a.applicantInfo.passport).replace(/\s/g, "").toLowerCase()) ? " (same passport no.)" : ""}</div>` : ""}
         <div class="meta">
           <div class="m">${IC.leaf}<span>Sector<b>${escA(a.sector || "—")}</b></span></div>
           <div class="m">${IC.pin}<span>Location<b>${escA(a.location || "—")}</b></span></div>
@@ -70,6 +78,7 @@ function viewApplicant(el) {
           <option value="">Assign to…</option>
           ${staffNames().map(n => `<option ${n === a.assignedToName ? "selected" : ""}>${escA(n)}</option>`).join("")}
         </select>` : ""}
+        ${can("edit_applicants") ? `<a class="abtn ghost sm" href="#" id="archiveBtn" title="Archived cases are hidden from the working list but keep their full record">${a.archived ? "↩ Restore" : "Archive"}</a>` : ""}
       </div>
     </div>
     <div class="ams-tabs">${tabs}</div>
@@ -77,6 +86,14 @@ function viewApplicant(el) {
     <div id="tabBody"></div>`;
 
   $ams("#letterBtn2")?.addEventListener("click", (e) => { e.preventDefault(); printDecisionLetter(a); });
+  $ams("#archiveBtn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const on = !a.archived;
+    if (on && !amsIsTerminal(a) && !confirm(`"${a.name}" is still an open case. Archive it anyway?`)) return;
+    a.archived = on;
+    touch(a, { icon: "doc", title: on ? "Case archived" : "Case restored", desc: on ? "Hidden from the working list — filter by Archived to see it" : "Returned to the working list" });
+    saveAndReload(a);
+  });
   const adv = $ams("#advanceBtn");
   if (adv) adv.addEventListener("click", () => {
     if (a.stage === "Pitch & Expert Evaluation" && !(a.evaluations || []).some(e => e.status === "Completed")
@@ -482,6 +499,18 @@ function tabMeetings(a, body) {
     if (s && s.id !== staff.id)
       amsNotify(s.id, text, `admin.html?v=applicant&id=${encodeURIComponent(a.id)}&tab=meetings`);
   });
+  /* the applicant sees scheduled/rescheduled meetings in their dashboard Notifications card */
+  const notifyApplicantMeeting = (m, headline, extra = "") => {
+    const when = amsFmtDate(m.date) + (m.timeStart ? " " + m.timeStart : "") + (m.timeEnd ? "–" + m.timeEnd : "");
+    const where = m.mode === "Online" ? (m.link ? "Online — link on your dashboard" : "Online")
+      : m.mode === "Hybrid" ? `Hybrid${m.location ? " — " + m.location : ""}` : (m.location || "Venue to be confirmed");
+    const rec = { appId: a.id, appName: a.name, to: a.applicantEmail || a.portalData?.email || "applicant",
+      subject: `${headline}: ${m.title}`, tpl: "Meeting invitation",
+      body: `Dear ${a.applicantName || "Applicant"},\n\n${headline.toLowerCase() === "meeting invitation" ? "You are invited to a meeting with the KII team." : headline}\n\n"${m.title}"\n${when}\n${where}${extra ? "\n" + extra : ""}\n\nSee your dashboard for details.${m.link ? "\nJoin link: " + m.link : ""}\n\nBest regards,\nKII Team`,
+      by: staff.name, kind: "meeting" };
+    amsLogMessage(rec);
+    (a.messages = a.messages || []).unshift({ ...rec, date: new Date().toISOString() });
+  };
   const exitMeetEdit = () => {
     editingMeetId = null;
     $ams("#meetSubmitBtn", body).textContent = "Schedule Meeting";
@@ -530,6 +559,7 @@ function tabMeetings(a, body) {
         touch(a, { icon: "meet", title: "Meeting rescheduled",
           desc: `"${m.title}" ${fromDate ? `moved ${amsFmtDate(fromDate)}${fromTime ? " " + fromTime : ""} → ${when}` : `scheduled for ${when}`} — ${reason}` });
         notifyMeetAttendees(m, `Meeting rescheduled to ${when}: "${m.title}" — ${reason}`);
+        notifyApplicantMeeting(m, "Meeting rescheduled", `Reason: ${reason}`);
       } else {
         touch(a, { icon: "meet", title: "Meeting updated", desc: m.title });
       }
@@ -548,6 +578,8 @@ function tabMeetings(a, body) {
     });
     touch(a, { icon: "meet", title: "Meeting scheduled", desc: f.title.value });
     notifyMeetAttendees({ attendees }, `Meeting invitation: "${f.title.value}" on ${amsFmtDate(newDate)}${newStart ? " " + newStart : ""}`);
+    notifyApplicantMeeting({ title: f.title.value, date: newDate, timeStart: newStart, timeEnd: newEnd,
+      mode: f.mode.value, link: f.link.value.trim(), location: f.location.value }, "Meeting invitation");
     saveAndReload(a);
   });
   $$ams("[data-done]", body).forEach(b => b.addEventListener("click", () => {

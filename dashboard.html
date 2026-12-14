@@ -7,8 +7,8 @@
 <meta http-equiv="Permissions-Policy" content="camera=(self), microphone=(), geolocation=(), payment=(), usb=()">
 <title>Dashboard — KII Innovation Program</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
-<link rel="stylesheet" href="css/style.css?v=srv-64">
-<link rel="stylesheet" href="css/dashboards.css?v=srv-64">
+<link rel="stylesheet" href="css/style.css?v=srv-65">
+<link rel="stylesheet" href="css/dashboards.css?v=srv-65">
 <script>if (localStorage.getItem("kii_dark") === "1") document.documentElement.classList.add("dark");</script>
 </head>
 <body class="portal-dash">
@@ -87,6 +87,12 @@
       <div id="taskList"></div>
     </div>
 
+    <div class="card hidden" id="meetCard">
+      <h1 data-i18n="Meetings">Meetings</h1>
+      <p class="sub" data-i18n="Meetings scheduled for you by the KII team.">Meetings scheduled for you by the KII team.</p>
+      <div id="meetList"></div>
+    </div>
+
     <div class="card">
       <h1 data-i18n="Notifications">Notifications</h1>
       <p class="sub" data-i18n="Messages and email notifications sent to you.">Messages and email notifications sent to you.</p>
@@ -105,13 +111,42 @@
     </div>
   </div>
 
+  <!-- Step 4: account settings -->
+  <div class="card" id="acctCard">
+    <h1 data-i18n="My Account">My Account</h1>
+    <p class="sub" data-i18n="Your sign-in details and contact information.">Your sign-in details and contact information.</p>
+    <div class="detail-row"><span class="k" data-i18n="Name">Name</span><span class="v" id="accName"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Email">Email</span><span class="v" id="accEmail"></span></div>
+    <div class="detail-row"><span class="k" data-i18n="Phone">Phone</span><span class="v" id="accPhone"></span></div>
+    <details class="task-resp-details" style="margin-top:10px">
+      <summary data-i18n="Update phone number">Update phone number</summary>
+      <form id="phoneForm" style="margin-top:8px">
+        <div class="trf-row">
+          <select id="accPhoneCode" style="max-width:130px"></select>
+          <input type="tel" id="accPhoneInput" data-i18n-ph="Phone number" placeholder="Phone number" required style="flex:1">
+          <button type="submit" id="phoneSaveBtn" class="btn btn-sm" data-i18n="Save">Save</button>
+        </div>
+      </form>
+    </details>
+    <details class="task-resp-details">
+      <summary data-i18n="Change password">Change password</summary>
+      <form id="pwChangeForm" style="margin-top:8px">
+        <input type="password" name="cur" data-i18n-ph="Current password" placeholder="Current password" required autocomplete="current-password" style="width:100%;margin-bottom:6px">
+        <input type="password" name="pw" data-i18n-ph="New password (8+ letters and numbers)" placeholder="New password (8+ letters and numbers)" required minlength="8" autocomplete="new-password" style="width:100%;margin-bottom:6px">
+        <input type="password" name="pw2" data-i18n-ph="Repeat new password" placeholder="Repeat new password" required minlength="8" autocomplete="new-password" style="width:100%;margin-bottom:6px">
+        <button type="submit" id="pwChangeBtn" class="btn btn-sm" data-i18n="Change password">Change password</button>
+        <div class="sub2" style="margin-top:6px" data-i18n="Your other devices will be signed out automatically.">Your other devices will be signed out automatically.</div>
+      </form>
+    </details>
+  </div>
+
 </div>
 <div id="chatToast" class="chat-toast hidden"></div>
 
-<script src="js/server-sync.js?v=srv-64"></script>
-<script src="js/common.js?v=srv-64"></script>
-<script src="js/ams.js?v=srv-64"></script>
-<script src="js/i18n.js?v=srv-64"></script>
-<script src="js/dashboard.js?v=srv-64"></script>
+<script src="js/server-sync.js?v=srv-65"></script>
+<script src="js/common.js?v=srv-65"></script>
+<script src="js/ams.js?v=srv-65"></script>
+<script src="js/i18n.js?v=srv-65"></script>
+<script src="js/dashboard.js?v=srv-65"></script>
 </body>
 </html>

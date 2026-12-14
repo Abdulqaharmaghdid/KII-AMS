@@ -317,6 +317,10 @@ function viewSettings(el) {
           <button class="abtn sm" style="margin-top:10px">Save</button>
         </form>
       </div>
+      <div class="ams-card"><h3>Sessions</h3>
+        <div class="sub2" style="margin-bottom:8px">If you signed in on a shared or lost device, sign it out from here — this window stays signed in.</div>
+        <button class="abtn ghost sm" id="signoutOthers" type="button">Sign out other sessions</button>
+      </div>
     </div>
     <div class="ams-card"><h3>Your Permissions</h3>
       <div class="perm-grid">${(staff.perms || []).map(p => `<label>✓ ${PERM_LABELS[p] || p}</label>`).join("") || '<div class="empty-state">No permissions.</div>'}</div>
@@ -330,7 +334,8 @@ function viewSettings(el) {
           <div><label>Automatic reminders</label>
             <select name="reminders">
               <option value="true" ${amsGetSettings().reminders ? "selected" : ""}>Enabled</option>
-              <option value="false" ${!amsGetSettings().reminders ? "selected" : ""}>Disabled</option></select></div>
+              <option value="false" ${!amsGetSettings().reminders ? "selected" : ""}>Disabled</option></select>
+            <div class="sub2" style="margin-top:3px">Once a day, each staff member gets a notification summarizing their overdue tasks, today's meetings and stale cases.</div></div>
           <div><label>Program call / cohort name</label>
             <input name="callName" value="${escA(amsGetSettings().callName)}" placeholder="e.g. KII Innovation Program 2026 Cohort">
             <div class="sub2" style="margin-top:3px">Shown to applicants on their dashboard.</div></div>
@@ -357,6 +362,7 @@ function viewSettings(el) {
           <div class="fb" style="flex:1;min-width:160px"><label>Search detail</label><input type="text" id="audQ" placeholder="e.g. applicant code, email…"></div>
           <div class="fb"><label>From</label><input type="date" id="audFrom"></div>
           <div class="fb"><label>To</label><input type="date" id="audTo"></div>
+          <div class="fb"><label>&nbsp;</label><button class="abtn ghost sm" id="audCsv" type="button">Export CSV</button></div>
         </div>
         <div id="audCount" class="sub2" style="margin-bottom:6px"></div>
         <table class="tbl"><thead><tr><th>Date</th><th>By</th><th>Action</th><th>Detail</th></tr></thead><tbody id="audBody">
@@ -381,6 +387,17 @@ function viewSettings(el) {
     staff.ooo = f.ooo.checked; staff.oooUntil = f.ooo.checked ? f.oooUntil.value : "";
     amsAudit(staff.name, f.ooo.checked ? "Out of office on" : "Out of office off", f.oooUntil.value || "");
     alert(f.ooo.checked ? "Out of office enabled — teammates will see a warning before assigning you work." : "Out of office cleared.");
+  });
+  $ams("#signoutOthers", el)?.addEventListener("click", async () => {
+    if (!confirm("Sign out every other device and browser signed in as you? This window stays signed in.")) return;
+    if (window.KIIServer) {
+      try {
+        const r = await KIIServer.post("/api/signout-others", { kind: "staff" });
+        amsAudit(staff.name, "Other sessions ended", (r.ended || 0) + " session(s)");
+        return alert(`Done — ${r.ended || 0} other session(s) were signed out.`);
+      } catch { return alert("Could not reach the server. Try again later."); }
+    }
+    alert("This demo runs entirely in your browser — there are no other sessions to end. On the live server this signs out your other devices.");
   });
   const sys = $ams("#sysForm", el);
   if (sys) sys.addEventListener("submit", (e) => {
@@ -417,7 +434,11 @@ function viewSettings(el) {
     body.innerHTML = rows.map(x => `<tr><td class="sub2">${amsFmtDateTime(x.date)}</td><td>${escA(x.by)}</td>
       <td><b>${escA(x.action)}</b></td><td class="sub2">${escA(x.detail)}</td></tr>`).join("")
       || '<tr><td colspan="4"><div class="empty-state">No matching entries.</div></td></tr>';
+    lastAuditRows = rows;
   };
+  let lastAuditRows = [];
+  $ams("#audCsv", el)?.addEventListener("click", () => downloadCsv("kii-audit-log.csv",
+    [["Date", "By", "Action", "Detail"], ...lastAuditRows.map(x => [x.date, x.by, x.action, x.detail])]));
   ["audBy", "audAct", "audQ", "audFrom", "audTo"].forEach(id => {
     const f = $ams("#" + id, el);
     if (f) f.addEventListener(f.tagName === "SELECT" ? "change" : "input", renderAudit);

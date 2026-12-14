@@ -497,6 +497,17 @@ async function api(req, res, url) {
     for (const k of kind === "staff" || kind === "applicant" ? [kind] : ["applicant", "staff"]) endSession(req, res, k);
     return send(res, 200, { ok: true });
   }
+  /* sign out everywhere else: kill every session for this account except the
+     token that made the request — covers staff and applicants alike */
+  if (route === "POST /api/signout-others") {
+    const { kind } = await readJson(req);
+    const k = kind === "staff" ? "staff" : "applicant";
+    const me = ctx[k];
+    if (!me) return send(res, 401, { error: "Not signed in." });
+    const subject = k === "staff" ? me.id : me; // applicant ctx is the lower-cased email
+    const n = q.sessDelSubject.run(subject, ctx.tokens[k] || "").changes;
+    return send(res, 200, { ok: true, ended: n });
+  }
   /* forgot password: issue a 6-digit reset code (30 min, 5/hour per IP).
      The code goes to the webhook email when KII_MAIL_URL is set and is always
      logged to kii_ams_messages so staff can relay it; with no mail configured
@@ -529,6 +540,26 @@ async function api(req, res, url) {
     Object.assign(u, makePassword(password)); delete u.password; delete u.resetHash; delete u.resetExp;
     store("kii_users", users, "server");
     q.sessDelSubject.run(lc(u.email), "");
+    return send(res, 200, { ok: true });
+  }
+  /* self-service password change for a signed-in applicant — the hash fields
+     never leave the server, so verification must happen here. Works for staff
+     too when the staff cookie is present. */
+  if (route === "POST /api/password") {
+    if (!ctx.applicant && !ctx.staff) return send(res, 401, { error: "Please sign in." });
+    const { current = "", password = "" } = await readJson(req);
+    const isStaff = !ctx.applicant && !!ctx.staff;
+    const key = isStaff ? "kii_staff" : "kii_users";
+    const list = json(key, []);
+    const rec = isStaff ? list.find(x => x.id === ctx.staff.id) : list.find(x => lc(x.email) === ctx.applicant); // ctx.applicant is the lower-cased email
+    if (!rec || !checkPassword(rec, current)) return send(res, 403, { error: "Current password is incorrect." });
+    if (String(password).length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password))
+      return send(res, 400, { error: "Password must be at least 8 characters and include letters and numbers." });
+    if (password === current) return send(res, 400, { error: "Please choose a password different from the current one." });
+    Object.assign(rec, makePassword(password)); delete rec.password; delete rec.mustChangePassword;
+    store(key, list, "server");
+    const subject = isStaff ? rec.id : lc(rec.email);
+    q.sessDelSubject.run(subject, isStaff ? (ctx.tokens.staff || "") : (ctx.tokens.applicant || ""));
     return send(res, 200, { ok: true });
   }
   if (route === "POST /api/code") {

@@ -210,10 +210,41 @@ $ams("#logoutBtn").addEventListener("click", (e) => {
   window.location.href = "admin-login.html";
 });
 
-/* global search */
-$ams("#globalSearch").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") nav("?v=applicants&q=" + encodeURIComponent(e.target.value.trim()));
+/* global search — live grouped results across applicants, meetings, tasks and documents */
+const gSearch = $ams("#globalSearch");
+const gDrop = document.createElement("div");
+gDrop.id = "gSearchDrop"; gDrop.className = "gsearch-drop hidden";
+gSearch.parentElement.appendChild(gDrop);
+const normQ = s => String(s || "").toLowerCase().trim();
+function runGlobalSearch(q) {
+  q = normQ(q);
+  if (q.length < 2) { gDrop.classList.add("hidden"); return; }
+  const apps = amsGetApplicants();
+  const words = q.split(/\s+/).filter(Boolean);
+  const hit = txt => words.every(w => normQ(txt).includes(w));
+  const take = (arr, n = 4) => arr.slice(0, n);
+  const appHits = take(apps.filter(a => hit([a.name, a.applicantName, a.applicantEmail, a.code, a.sector, a.stage].join(" "))))
+    .map(a => ({ t: a.name, s: `${a.code || ""} · ${a.stage}${a.assignedToName ? " · " + a.assignedToName : ""}`, h: `?v=applicant&id=${encodeURIComponent(a.id)}` }));
+  const meetHits = take(apps.flatMap(a => (a.meetings || []).map(m => ({ ...m, app: a }))).filter(m => m.status !== "Cancelled" && hit(m.title + " " + (m.location || "")))
+    .map(m => ({ t: m.title, s: `${m.app.name} · ${amsFmtDate(m.date)}${m.timeStart ? " " + m.timeStart : ""}`, h: `?v=applicant&id=${encodeURIComponent(m.app.id)}&tab=meetings` })));
+  const taskHits = take(allTasks().filter(t => hit(t.task + " " + (t.appName || "") + " " + (t.assignedTo || "")))
+    .map(t => ({ t: t.task, s: `${t.appName} · ${t.status}${t.due ? " · due " + amsFmtDate(t.due) : ""}`,
+      h: t.internal ? "?v=tasks" : `?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks` })));
+  const docHits = take(apps.flatMap(a => (a.documents || []).map(d => ({ ...d, app: a }))).filter(d => hit(d.name + " " + d.file))
+    .map(d => ({ t: d.name, s: `${d.app.name} · ${amsFmtDate(d.date)}`, h: `?v=applicant&id=${encodeURIComponent(d.app.id)}&tab=documents` })));
+  const group = (label, rows) => rows.length ? `<div class="gs-group">${label}</div>` + rows.map(r =>
+    `<a class="gs-row" href="${escA(r.h)}"><b>${escA(r.t)}</b><span>${escA(r.s)}</span></a>`).join("") : "";
+  gDrop.innerHTML = group("Applicants", appHits) + group("Meetings", meetHits) + group("Tasks", taskHits) + group("Documents", docHits)
+    + `<a class="gs-row gs-all" href="?v=applicants&q=${encodeURIComponent(q)}">See all matching applicants →</a>`;
+  gDrop.classList.remove("hidden");
+}
+gSearch.addEventListener("input", () => runGlobalSearch(gSearch.value));
+gSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); const first = gDrop.querySelector(".gs-row"); nav(first ? first.getAttribute("href") : "?v=applicants&q=" + encodeURIComponent(e.target.value.trim())); }
+  if (e.key === "Escape") { gDrop.classList.add("hidden"); gSearch.blur(); }
 });
+gSearch.addEventListener("focus", () => { if (gSearch.value.trim().length >= 2) runGlobalSearch(gSearch.value); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) gDrop.classList.add("hidden"); });
 
 /* ---------- notifications ---------- */
 function renderBell() {
@@ -264,6 +295,29 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".notif-wrap")) $ams("#notifDrop")?.classList.add("hidden");
 });
 renderBell();
+
+/* daily reminders digest — the System Settings "Automatic reminders" toggle gates this;
+   once per sign-in day each staff member gets a single notification listing their
+   overdue tasks, meetings today and stale assigned cases */
+function runDailyReminders() {
+  if (!amsGetSettings().reminders) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const key = "kii_ams_digest_" + staff.id;
+  if (localStorage.getItem(key) === today) return;
+  localStorage.setItem(key, today);
+  const myTasks = allTasks().filter(t => t.assignedTo === staff.name && t.status !== "Completed");
+  const overdueT = myTasks.filter(t => daysUntil(t.due) < 0);
+  const myMeets = amsGetApplicants().flatMap(a => (a.meetings || []).map(m => ({ ...m, appName: a.name, appId: a.id })))
+    .filter(m => m.date === today && m.status === "Scheduled" && (m.attendees || []).some(n => String(n).toLowerCase() === staff.name.toLowerCase() || String(n).toLowerCase() === String(staff.email).toLowerCase()));
+  const staleA = amsGetApplicants().filter(a => a.assignedToName === staff.name && !amsIsTerminal(a) && !a.archived &&
+    amsDaysSince(a.lastActivity) > amsGetSettings().inactiveDays);
+  const bits = [];
+  if (overdueT.length) bits.push(`${overdueT.length} overdue task${overdueT.length > 1 ? "s" : ""}`);
+  if (myMeets.length) bits.push(`${myMeets.length} meeting${myMeets.length > 1 ? "s" : ""} today`);
+  if (staleA.length) bits.push(`${staleA.length} case${staleA.length > 1 ? "s" : ""} inactive over ${amsGetSettings().inactiveDays} days`);
+  if (bits.length) { amsNotify(staff.id, "Daily summary: " + bits.join(" · "), "admin.html?v=dashboard"); renderBell(); }
+}
+runDailyReminders();
 
 /* ---------- live chat alerts ---------- */
 if (window.KIIServer) KIIServer.chatIdentity = "staff:" + staff.id;
@@ -422,7 +476,7 @@ function viewDashboard(el) {
   const drafts = everything.filter(isDraft);
   const apps = everything.filter(a => !isDraft(a)); // dashboard counts submitted applications only
   const total = apps.length;
-  const live = (a) => !amsIsTerminal(a);
+  const live = (a) => !amsIsTerminal(a) && !a.archived;
   const active = apps.filter(a => a.status === "Active" && live(a)).length;
   const underEval = apps.filter(a => live(a) && amsWorkflow(a) === "A" && a.stage !== "Submission Form").length;
   const inDev = apps.filter(a => live(a) && amsWorkflow(a) === "B").length;
@@ -641,10 +695,12 @@ function viewApplicants(el) {
   const assignees = [...new Set(all.map(a => a.assignedToName).filter(Boolean))];
 
   const apps = all.filter(a => {
+    if (fStatus === "Archived") { if (!a.archived) return false; }
+    else if (a.archived) return false;
     if (q && !fuzzyMatch(q, [a.name, a.applicantName, a.applicantEmail, a.sector, a.location, a.stage, a.tagline].join(" "))) return false;
     if (fStage && a.stage !== fStage) return false;
     if (fSector && a.sector !== fSector) return false;
-    if (fStatus && a.status !== fStatus && a.outcome !== fStatus) return false;
+    if (fStatus && fStatus !== "Archived" && a.status !== fStatus && a.outcome !== fStatus) return false;
     if (fAssign && a.assignedToName !== fAssign) return false;
     if (fSupport && !(a.supportRequested || []).includes(fSupport)) return false;
     if (fScope === "in" && !a.inScope) return false;
@@ -675,7 +731,8 @@ function viewApplicants(el) {
           <optgroup label="Workflow B — Development &amp; Support">${WF_B_STAGES.map(s => `<option ${s === fStage ? "selected" : ""}>${s}</option>`).join("")}</optgroup></select></div>
         <div class="fb"><label>Category</label><select id="fsector"><option value="">All</option>
           ${sectors.map(s => `<option ${s === fSector ? "selected" : ""}>${escA(s)}</option>`).join("")}</select></div>
-        <div class="fb"><label>Status / Outcome</label><select id="fstatus"><option value="">All</option>
+        <div class="fb"><label>Status / Outcome</label><select id="fstatus"><option value="">All (working)</option>
+          <option value="Archived" ${fStatus === "Archived" ? "selected" : ""}>Archived</option>
           ${["Active", "Inactive", ...OUTCOMES].map(s => `<option ${s === fStatus ? "selected" : ""}>${s}</option>`).join("")}</select></div>
         <div class="fb"><label>Assigned</label><select id="fassign"><option value="">All</option>
           ${assignees.map(s => `<option ${s === fAssign ? "selected" : ""}>${escA(s)}</option>`).join("")}</select></div>
@@ -692,6 +749,7 @@ function viewApplicants(el) {
         <b id="bulkCount">0 selected</b>
         <select id="bulkAssign" class="task-status"><option value="">Assign to…</option>
           ${staffNames().map(n => `<option>${escA(n)}</option>`).join("")}</select>
+        ${can("edit_applicants") ? `<button class="abtn ghost sm" id="bulkAdvance" title="Move each selected case to its next workflow stage">${IC.stage} Advance stage</button>` : ""}
         <button class="abtn ghost sm" id="bulkCsv">${IC.report} Export selected</button>
         <button class="abtn ghost sm" id="bulkClear">Clear</button>
       </div>
@@ -773,6 +831,19 @@ function viewApplicants(el) {
   $ams("#bulkCsv", el).addEventListener("click", () => {
     const ids = new Set(sels());
     downloadCsv("kii-applicants-selected.csv", csvRows(apps.filter(a => ids.has(a.id))));
+  });
+  $ams("#bulkAdvance", el)?.addEventListener("click", () => {
+    const ids = sels();
+    if (!ids.length || !can("edit_applicants")) return;
+    const all = amsGetApplicants();
+    const movable = all.filter(a => ids.includes(a.id) && !amsIsTerminal(a) && !isDraft(a) && amsNextStage(a));
+    const skipped = ids.length - movable.length;
+    if (!movable.length) { alert(`None of the selected case(s) can advance${skipped ? " — terminal, drafts and final-stage cases were skipped" : ""}.`); return; }
+    if (!confirm(`Advance ${movable.length} case(s) to their next stage?${skipped ? `\n\n${skipped} selected case(s) will be skipped (terminal, drafts or already at final stage).` : ""}`)) return;
+    movable.forEach(a => amsAdvanceStage(a, staff.name));
+    amsSaveApplicants(all);
+    amsAudit(staff.name, "Bulk stage advance", movable.map(a => `${a.name} → ${a.stage}`).join("; "));
+    route();
   });
 }
 

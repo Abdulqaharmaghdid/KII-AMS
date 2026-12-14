@@ -20,6 +20,46 @@ if (user) {
 
   if (window.KIIServer) KIIServer.chatIdentity = "applicant:" + user.email;
   KIII.mountSwitcher(document.getElementById("langSwitch"));
+
+  /* ----- account card: contact details + self-service password change ----- */
+  document.getElementById("accName").textContent = [user.firstName, user.secondName, user.thirdName].filter(Boolean).join(" ");
+  document.getElementById("accEmail").textContent = user.email;
+  const accPhone = document.getElementById("accPhone"), accCode = document.getElementById("accPhoneCode"), accInput = document.getElementById("accPhoneInput");
+  const showPhone = v => { accPhone.textContent = v || "—"; };
+  showPhone(user.phone);
+  fillCountryCodes(accCode);
+  const pm = /^(\+\d[\d ]*?)\s*(.*)$/.exec(user.phone || "");
+  if (pm) { accCode.value = pm[1].trim(); accInput.value = pm[2]; }
+  document.getElementById("phoneForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const phone = accCode.value + " " + accInput.value.trim();
+    KII.updateUser(user.email, { phone });
+    user.phone = phone; showPhone(phone);
+    try { const list = amsGetApplicants(); list.forEach(a => {
+      if ((a.applicantEmail || "").toLowerCase() === user.email.toLowerCase()) {
+        a.applicantPhone = phone; a.lastActivity = new Date().toISOString();
+        (a.activities = a.activities || []).unshift({ date: new Date().toISOString(), by: "Applicant", icon: "app", title: "Phone updated", desc: "Applicant updated their phone number" });
+      }
+    }); amsSaveApplicants(list); } catch { }
+    alert(KIII.t("Phone number updated."));
+  });
+  document.getElementById("pwChangeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.pw.value !== f.pw2.value) return alert(KIII.t("Passwords do not match."));
+    if (f.pw.value.length < 8 || !/[A-Za-z]/.test(f.pw.value) || !/\d/.test(f.pw.value)) return alert(KIII.t("Use at least 8 characters with letters and numbers."));
+    if (f.pw.value === f.cur.value) return alert(KIII.t("Please choose a password different from the current one."));
+    if (window.KIIServer?.enabled) { // password hashes never leave the server — it verifies and rehashes
+      const r = await KIIServer.post("/api/password", { current: f.cur.value, password: f.pw.value });
+      if (!r.ok) return alert(KIII.t(r.json?.error || "Could not change the password."));
+    } else {
+      if (!KII.checkPassword(KII.findUser(user.email), f.cur.value)) return alert(KIII.t("Current password is incorrect."));
+      const pw = KII.makePassword(f.pw.value);
+      KII.updateUser(user.email, { passHash: pw.hash, passSalt: pw.salt, password: undefined });
+    }
+    f.reset();
+    alert(KIII.t("Password updated. Other devices have been signed out."));
+  });
   KIII.translatePage();
   let app = KII.getApplication(user.email);
   if (!app) {
@@ -86,6 +126,14 @@ if (user) {
     if (!has) {
       document.getElementById("trackerWrap").classList.add("hidden");
       document.getElementById("journeyPanel").classList.add("hidden");
+      const ps = KII.programSettings();
+      const daysLeft = ps.deadline ? Math.ceil((new Date(ps.deadline + "T23:59:59") - Date.now()) / 86400000) : null;
+      const cc = document.getElementById("categoryCard");
+      cc.querySelector(".dl-note")?.remove();
+      if (daysLeft != null) cc.insertAdjacentHTML("beforeend",
+        `<div class="dl-note alert ${daysLeft < 0 || daysLeft <= 7 ? "alert-error" : "alert-info"}" style="margin-top:10px">${daysLeft < 0
+          ? `${KIII.t("Submissions for")} ${escHtml(ps.callName || KIII.t("this call"))} ${KIII.t("closed on")} ${KII.fmtDate(ps.deadline)}.`
+          : `${KIII.t("Submission deadline:")} <strong>${KII.fmtDate(ps.deadline)}</strong> — ${daysLeft === 0 ? KIII.t("today") : daysLeft === 1 ? KIII.t("1 day left") : daysLeft + " " + KIII.t("days left")}`}</div>`);
       return;
     }
 
@@ -120,9 +168,13 @@ if (user) {
     const notes = [];
     if (revision) notes.push(`<div class="alert alert-info"><strong>${KIII.t("KII requested changes to your application:")}</strong><br>${escHtml(app.revisionNote)}<br>
       ${KIII.t("Open your application, update the requested sections and resubmit.")}</div>`);
-    if (ps.deadline && !app.submitted && !withdrawn) notes.push(KII.deadlinePassed()
-      ? `<div class="alert alert-error">${KIII.t("The deadline for")} ${escHtml(ps.callName || KIII.t("this call"))} (${KII.fmtDate(ps.deadline)}) ${KIII.t("has passed. Submissions are closed.")}</div>`
-      : `<div class="alert alert-info">${KIII.t("Submission deadline for")} ${escHtml(ps.callName || KIII.t("this call"))}: <strong>${KII.fmtDate(ps.deadline)}</strong>.</div>`);
+    if (ps.deadline && !app.submitted && !withdrawn) {
+      const daysLeft = Math.ceil((new Date(ps.deadline + "T23:59:59") - Date.now()) / 86400000);
+      notes.push(daysLeft < 0
+        ? `<div class="alert alert-error">${KIII.t("The deadline for")} ${escHtml(ps.callName || KIII.t("this call"))} (${KII.fmtDate(ps.deadline)}) ${KIII.t("has passed. Submissions are closed.")}</div>`
+        : `<div class="alert ${daysLeft <= 7 ? "alert-error" : "alert-info"}">${KIII.t("Submission deadline for")} ${escHtml(ps.callName || KIII.t("this call"))}: <strong>${KII.fmtDate(ps.deadline)}</strong>
+            — <b>${daysLeft === 0 ? KIII.t("today") : daysLeft === 1 ? KIII.t("1 day left") : daysLeft + " " + KIII.t("days left")}</b>${daysLeft <= 7 ? ". " + KIII.t("Submit soon.") : ""}</div>`);
+    }
     document.getElementById("noticeBox").innerHTML = notes.join("");
 
     const cancelBtn = document.getElementById("cancelBtn");
@@ -278,6 +330,28 @@ if (user) {
           </details>
         </div>`).join("")
       : `<p class="sub" style="margin:0">${KIII.t("No tasks assigned to you yet.")}</p>`;
+
+    // --- meetings scheduled for the applicant ---
+    const meets = (rec.meetings || []).filter(m => m.status !== "Cancelled")
+      .sort((x, y) => String(x.date || "").localeCompare(String(y.date || "")));
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const upcoming = meets.filter(m => m.status === "Scheduled" && (!m.date || m.date >= todayIso));
+    const pastMeets = meets.filter(m => !upcoming.includes(m)).slice(-4);
+    const meetCard = document.getElementById("meetCard");
+    meetCard.classList.toggle("hidden", !meets.length);
+    const meetLine = m => `<div class="ms-line">
+        <div class="ms-head"><b>${escHtml(m.title)}</b>
+          <span class="tbadge ${m.status === "Done" ? "done" : ""}">${escHtml(KIII.t(m.status === "Done" ? "Held" : m.status))}</span></div>
+        <div class="sub2">${KII.fmtDate(m.date)}${m.timeStart ? " · " + escHtml(m.timeStart) + (m.timeEnd ? "–" + escHtml(m.timeEnd) : "") : ""}</div>
+        <div class="sub2">${m.mode === "Online"
+          ? KIII.t("Online meeting") + (m.link ? ` — <a href="${escHtml(m.link)}" target="_blank" rel="noopener">${KIII.t("Join meeting")} ↗</a>` : ` — ${KIII.t("link to follow")}`)
+          : m.mode === "Hybrid" ? KIII.t("Hybrid") + (m.location ? " — " + escHtml(m.location) : "") + (m.link ? ` · <a href="${escHtml(m.link)}" target="_blank" rel="noopener">${KIII.t("Join")} ↗</a>` : "")
+          : escHtml(m.location || KIII.t("Venue to be confirmed"))}</div>
+        ${m.reschedHistory?.length ? `<div class="sub2" style="margin-top:4px"><i>${KIII.t("Rescheduled:")} ${KII.fmtDate(m.reschedHistory[m.reschedHistory.length - 1].from)} → ${KII.fmtDate(m.date)} — ${escHtml(m.reschedHistory[m.reschedHistory.length - 1].reason || "")}</i></div>` : ""}
+      </div>`;
+    document.getElementById("meetList").innerHTML =
+      upcoming.map(meetLine).join("") +
+      (pastMeets.length ? `<div class="sub2" style="margin:10px 0 4px"><b>${KIII.t("Earlier meetings")}</b></div>` + pastMeets.map(meetLine).join("") : "");
 
     // --- notifications / sent emails ---
     const msgs = amsGetMessages().filter(m => m.appId === rec.id).slice(0, 6);
