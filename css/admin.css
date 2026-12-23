@@ -1212,3 +1212,10 @@ html.dark .rec-lane h3 { color: #cfe3d8; }
 html.dark .rec-letter { background: #11201a; border-color: #2c4a3a; }
 html.dark .hr-note { background: #3a2f10; border-color: #6b5718; color: #fde68a; }
 @media (max-width: 860px) { .rec-board { grid-template-columns: repeat(7, 220px); } .hr-bar { grid-template-columns: 100px 1fr 30px; } }
+
+/* demo-mode banner (admin opened on a static host with no server) */
+#demoBanner{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:400;max-width:680px;width:max-content;
+ background:#fef3c7;color:#92400e;border:1px solid #f59e0b66;border-radius:10px;padding:10px 14px;
+ font-size:13px;box-shadow:0 8px 28px rgba(0,0,0,.2);display:flex;gap:12px;align-items:center}
+#demoBanner button{background:none;border:none;font-size:18px;line-height:1;cursor:pointer;color:inherit;padding:0 4px}
+html.dark #demoBanner{background:#3a2e12;color:#fcd34d}

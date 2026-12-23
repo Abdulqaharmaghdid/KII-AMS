@@ -323,6 +323,18 @@ function runDailyReminders() {
 }
 runDailyReminders();
 
+/* demo-mode warning: on a static host (e.g. GitHub Pages) there is no shared server —
+   changes stay in this browser and never reach the public site. Say so clearly so real
+   work isn't accidentally filed into a demo copy. */
+(function demoModeNotice() {
+  if (window.KIIServer?.enabled) return;
+  const bar = document.createElement("div");
+  bar.id = "demoBanner";
+  bar.innerHTML = `<span><b>Demo mode</b> — not connected to the KII server. Changes are saved only in this browser and won't reach the public site or other staff. Use your server address for real work.</span><button aria-label="Dismiss">×</button>`;
+  bar.querySelector("button").addEventListener("click", () => bar.remove());
+  document.body.appendChild(bar);
+})();
+
 /* ---------- live chat alerts ---------- */
 if (window.KIIServer) KIIServer.chatIdentity = "staff:" + staff.id;
 let chatUnread = {};
