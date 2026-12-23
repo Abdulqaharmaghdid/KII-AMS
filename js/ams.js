@@ -22,7 +22,10 @@ const ALL_PERMS = [
   "view_applicants", "edit_applicants", "manage_tasks", "manage_meetings",
   "evaluate", "manage_documents", "view_financials", "manage_financials",
   "manage_procurement", "make_decisions", "view_reports", "manage_staff", "manage_form",
+  "manage_hr", "manage_payroll", "manage_recruitment",
 ];
+/* HR permissions the Master Admin always holds (like manage_form), even on accounts created before they existed */
+const HR_PERMS = ["manage_hr", "manage_payroll", "manage_recruitment"];
 
 const PERM_LABELS = {
   view_applicants: "View applicants",
@@ -38,6 +41,9 @@ const PERM_LABELS = {
   view_reports: "View reports",
   manage_staff: "Manage staff & permissions",
   manage_form: "Edit application form questions",
+  manage_hr: "HR: employees, leave & policies",
+  manage_payroll: "HR: salaries & payroll",
+  manage_recruitment: "HR: vacancies & candidates",
 };
 
 const ROLES = {
@@ -81,6 +87,14 @@ const ROLES = {
   evaluator: {
     label: "Evaluator / Expert",
     perms: ["view_applicants", "evaluate"],
+  },
+  hr_manager: {
+    label: "HR Manager",
+    perms: ["manage_hr", "manage_payroll", "manage_recruitment", "view_reports"],
+  },
+  hr_officer: {
+    label: "HR Officer / Recruiter",
+    perms: ["manage_hr", "manage_recruitment"],
   },
   focal_point: {
     label: "Workshop / Focal Point",
@@ -284,7 +298,7 @@ function amsRequireStaff() {
   return s;
 }
 function amsCan(staff, perm) {
-  return !!(staff && staff.active && ((staff.perms || []).includes(perm) || (staff.role === "master_admin" && perm === "manage_form")));
+  return !!(staff && staff.active && ((staff.perms || []).includes(perm) || (staff.role === "master_admin" && (perm === "manage_form" || HR_PERMS.includes(perm)))));
 }
 
 /* ---------- applicants store ---------- */

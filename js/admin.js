@@ -33,6 +33,8 @@ const IC = {
   filter: I('<path d="M4 5h16l-6 8v6l-4 2v-8z"/>'),
   plus: I('<path d="M12 5v14M5 12h14"/>'),
   form: I('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
+  idcard: I('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16c.6-1.6 2-2.4 3.5-2.4s2.9.8 3.5 2.4M15 10h3.5M15 13.5h3.5"/>'),
+  brief: I('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>'),
   dots: I('<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>'),
 };
 
@@ -45,6 +47,8 @@ const NAV = [
   { v: "chat", label: "Chat", icon: "chat", perm: null },
   { v: "evaluations", label: "Evaluations", icon: "eval", perm: "evaluate" },
   { v: "procurement", label: "Procurement", icon: "cart", perm: null },
+  { v: "myhr", label: "My HR", icon: "idcard", perm: null },
+  { v: "hr", label: "People & Culture", icon: "brief", perm: ["manage_hr", "manage_payroll", "manage_recruitment"] },
   { v: "reports", label: "Reports", icon: "report", perm: "view_reports" },
   { v: "documents", label: "Documents", icon: "folder", perm: "view_applicants" },
   { v: "team", label: "Team & Roles", icon: "team", perm: "manage_staff" },
@@ -187,7 +191,7 @@ function readRoute() {
 
 /* build nav */
 const navEl = $ams("#amsNav");
-navEl.innerHTML = NAV.filter(n => !n.perm || can(n.perm))
+navEl.innerHTML = NAV.filter(n => !n.perm || [].concat(n.perm).some(p => can(p)))
   .map(n => `<a href="?v=${n.v}" data-v="${n.v}">${IC[n.icon]}${n.label}${n.v === "chat" ? ' <span id="chatNavBadge" class="nav-badge hidden"></span>' : ""}</a>`).join("");
 $$ams("#amsNav a").forEach(a => a.classList.toggle("active",
   a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
@@ -1599,7 +1603,7 @@ const ROUTES = {
   meetings: viewMeetings, tasks: viewTasks, chat: viewChat, evaluations: viewEvaluations,
   procurement: viewProcurement, pr: viewPr, reports: viewReports, documents: viewDocuments,
   team: viewTeam, settings: viewSettings, formbuilder: viewFormBuilder,
-  reportdoc: viewReportDoc,
+  reportdoc: viewReportDoc, myhr: viewMyHR, hr: viewHR,
 };
 const VIEW_PERM = {
   applicants: "view_applicants", applicant: "view_applicants", meetings: "manage_meetings",

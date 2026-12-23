@@ -118,7 +118,8 @@ function endSession(req, res, kind) {
   addCookie(res, `${COOKIE[kind]}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` + (isHttps(req) ? "; Secure" : ""));
 }
 function addCookie(res, c) { const prev = res.getHeader("Set-Cookie") || []; res.setHeader("Set-Cookie", [...prev, c]); }
-const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && perm === "manage_form");
+const HR_PERMS = ["manage_hr", "manage_payroll", "manage_recruitment"];
+const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && (perm === "manage_form" || HR_PERMS.includes(perm)));
 const who = ctx => ctx.staff ? "staff:" + ctx.staff.id : ctx.applicant ? "applicant:" + ctx.applicant : "anonymous";
 const BAD_KEY = k => k === "__proto__" || k === "constructor" || k === "prototype"; // never let user input become a magic object key
 
@@ -127,8 +128,9 @@ const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_sess
 const SERVER_ONLY = new Set(["kii_code_counters", "kii_chat_reads"]);
 const PUBLIC = new Set(["kii_ams_settings", "kii_form_custom", "kii_form_schema", "kii_ams_seeded_v1", "kii_ams_clean_v1"]);
 const SECRET = ["passHash", "passSalt", "password"];
-const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id" };
-const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit", "kii_ams_itasks"]);
+const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id",
+  kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id" };
+const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit", "kii_ams_itasks", "kii_hr_leave", "kii_hr_payslips", "kii_hr_candidates"]);
 const CAPS = { kii_ams_notifs: 5000, kii_ams_messages: 5000, kii_ams_audit: 5000 };
 /* staff-only parts of a case record: hidden from the applicant and never writable by them */
 const APPLICANT_HIDDEN = ["evaluations", "decisions", "kpis", "kpiSheets", "checklist", "procurement", "documents", "meetings",
@@ -141,11 +143,109 @@ const omit = (o, fields) => { const c = { ...o }; fields.forEach(f => delete c[f
 const ownsPortal = (id, e) => { const p = "portal:" + e; id = lc(id); return id === p || id.startsWith(p + "::"); };
 const ownsAppKey = (key, e) => { const p = "kii_app_" + e; key = lc(key); return key === p || key.startsWith(p + "::"); };
 
+/* ---------- HR data: salary, leave and candidate privacy ----------
+   pay/bank/personal details: HR + payroll and the employee only · a manager sees
+   their direct reports' leave and career data but never their pay · colleagues see
+   a directory card and that someone is "on leave" (never the leave type — sick leave
+   is private) · candidates and CVs: recruiters and the job's hiring manager only */
+const HR_PRIVATE = ["pay", "bank", "leaveAdj", "offer", "personal", "emergency", "documents"];
+const HR_DIRECTORY = ["id", "name", "email", "department", "jobTitle", "managerId", "employeeNo", "location", "status", "hireDate", "linked"];
+const HR_SELF_FIELDS = ["personal", "emergency", "skills", "goals", "selfAssessment"];
+const HR_MANAGER_FIELDS = ["goals", "reviews", "devPlan"];
+const LEAVE_DECISION = ["status", "decidedBy", "decidedById", "decidedAt", "decisionNote", "history"];
+const hrSeesPay = st => can(st, "manage_hr") || can(st, "manage_payroll");
+const hrRecruits = st => can(st, "manage_recruitment") || can(st, "manage_hr");
+const hrPeople = () => json("kii_hr_people", []);
+const hrIsManager = (st, empId, people = hrPeople()) => !!people.find(p => p.id === empId && p.managerId === st.id);
+const hrJobOfCandidate = cid => { const c = json("kii_hr_candidates", []).find(x => x.id === cid); return c && json("kii_hr_jobs", []).find(j => j.id === c.jobId); };
+const hrOnPanel = (st, c) => (c?.interviews || []).some(i => (i.panel || []).includes(st.id));
+function hrReadable(st, key, list) {
+  if (key === "kii_hr_people") {
+    if (hrSeesPay(st)) return list;
+    return list.map(p => p.id === st.id ? p : p.managerId === st.id ? omit(p, HR_PRIVATE)
+      : Object.fromEntries(HR_DIRECTORY.filter(f => f in p).map(f => [f, p[f]])));
+  }
+  if (key === "kii_hr_leave") {
+    if (can(st, "manage_hr")) return list;
+    const people = hrPeople();
+    return list.flatMap(r => r.staffId === st.id || hrIsManager(st, r.staffId, people) ? [r]
+      : r.status === "Approved" ? [{ id: r.id, staffId: r.staffId, name: r.name, from: r.from, to: r.to, half: r.half, days: r.days, status: r.status, type: "private" }] : []);
+  }
+  if (key === "kii_hr_payslips") return hrSeesPay(st) ? list : list.filter(x => x.staffId === st.id && x.status === "Issued");
+  if (key === "kii_hr_jobs") return hrRecruits(st) ? list : list.filter(j => j.status === "Open" || j.hiringManagerId === st.id);
+  if (key === "kii_hr_candidates") {
+    if (hrRecruits(st)) return list;
+    const mine = new Set(json("kii_hr_jobs", []).filter(j => j.hiringManagerId === st.id).map(j => j.id));
+    return list.filter(c => mine.has(c.jobId) || hrOnPanel(st, c));
+  }
+  return list;
+}
+/* returns the record to store, or null to reject the write */
+function hrWrite(st, key, cur, item) {
+  if (key === "kii_hr_people") {
+    if (can(st, "manage_hr")) return item;
+    if (!cur) return null;
+    const n = { ...cur };
+    if (can(st, "manage_payroll")) { for (const f of ["pay", "bank"]) if (f in item) n[f] = item[f]; return n; }
+    const fields = cur.id === st.id ? HR_SELF_FIELDS : cur.managerId === st.id ? HR_MANAGER_FIELDS : [];
+    if (!fields.length) return null;
+    for (const f of fields) if (f in item) n[f] = item[f];
+    return n;
+  }
+  if (key === "kii_hr_leave") {
+    if (can(st, "manage_hr")) return item;
+    const owner = (cur || item).staffId;
+    if (!cur) return owner === st.id && item.status === "Pending" ? omit(item, ["decidedBy", "decidedById", "decidedAt", "decisionNote"]) : null;
+    if (owner !== st.id && hrIsManager(st, owner)) {
+      const n = { ...cur }; for (const f of LEAVE_DECISION) if (f in item) n[f] = item[f];
+      return ["Pending", "Approved", "Rejected"].includes(n.status) ? n : null;
+    }
+    if (owner === st.id && (item.status === cur.status || item.status === "Cancelled")) {
+      const n = { ...cur, status: item.status, history: item.history || cur.history };
+      if (cur.status === "Pending") { n.reason = item.reason; n.attachments = item.attachments; }
+      return n;
+    }
+    return null;
+  }
+  if (key === "kii_hr_payslips") return can(st, "manage_payroll") ? item : null;
+  if (key === "kii_hr_jobs") return hrRecruits(st) ? item : null;
+  if (key === "kii_hr_candidates") {
+    if (hrRecruits(st)) return item;
+    const job = cur && hrJobOfCandidate(cur.id);
+    /* an interviewer on the panel may only add or replace their own scorecard */
+    if (cur && hrOnPanel(st, cur) && (!job || job.hiringManagerId !== st.id))
+      return { ...cur, scorecards: [...(cur.scorecards || []).filter(x => x.byId !== st.id), ...(item.scorecards || []).filter(x => x && x.byId === st.id).slice(0, 1)] };
+    if (!job || job.hiringManagerId !== st.id || item.jobId !== cur.jobId) return null;
+    return { ...item, files: cur.files, email: cur.email }; // hiring manager: stage, rating, interview feedback
+  }
+  return null;
+}
+const hrCanRemove = (st, key) => key === "kii_hr_payslips" ? can(st, "manage_payroll")
+  : key === "kii_hr_jobs" || key === "kii_hr_candidates" ? hrRecruits(st) : can(st, "manage_hr");
+/* hr/emp/<staffId>/… = employee documents (sick notes, contracts) · hr/cand/<candidateId>/… = CVs */
+function hrFileAllowed(st, id, owner) {
+  if (owner && owner === "staff:" + st.id) return true;
+  const [, area, ref] = String(id).split("/");
+  if (area === "cand") { if (hrRecruits(st)) return true; const j = hrJobOfCandidate(ref);
+    return (!!j && j.hiringManagerId === st.id) || hrOnPanel(st, json("kii_hr_candidates", []).find(c => c.id === ref)); }
+  if (area === "emp") return can(st, "manage_hr") || ref === st.id || hrIsManager(st, ref);
+  return can(st, "manage_hr");
+}
+const hrCanUpload = (st, id) => { const [, area, ref] = String(id).split("/"); return area === "emp" ? (ref === st.id || can(st, "manage_hr")) : area === "cand" ? hrRecruits(st) : can(st, "manage_hr"); };
+/* public vacancy fields (never internal notes, hiring manager or drafts) */
+const PUBLIC_JOB = ["id", "title", "department", "location", "type", "workplace", "level", "openings", "closing", "about",
+  "responsibilities", "requirements", "niceToHave", "benefits", "questions", "postedAt", "salaryMin", "salaryMax", "currency", "showSalary"];
+const jobOpen = j => !!j && j.status === "Open" && (!j.closing || j.closing >= now().slice(0, 10));
+/* real document check — PDF, Word (doc/docx), RTF or ODT by their leading bytes, not just the file name */
+const docSignature = b => b.length > 4 && (b.subarray(0, 4).toString("latin1") === "%PDF" || (b[0] === 0x50 && b[1] === 0x4b)
+  || (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) || b.subarray(0, 5).toString("latin1") === "{\rtf");
+
 function readable(ctx, key, value) {
   if (CLIENT_ONLY.has(key) || SERVER_ONLY.has(key)) return undefined;
   if (PUBLIC.has(key)) return value;
   const parse = () => { try { return JSON.parse(value); } catch { return null; } };
   if (ctx.staff) {
+    if (key.startsWith("kii_hr_") && key !== "kii_hr_settings") return JSON.stringify(hrReadable(ctx.staff, key, parse() || []));
     if (key === "kii_ams_itasks" && !can(ctx.staff, "manage_tasks"))
       return JSON.stringify((parse() || []).filter(t => t.byId === ctx.staff.id || t.assignedTo === ctx.staff.name));
     if (key === "kii_users" || key === "kii_staff") return JSON.stringify((parse() || []).map(strip));
@@ -186,6 +286,8 @@ function canSet(ctx, key) {
   if (key === "kii_ams_settings" || key === "kii_invite") return can(ctx.staff, "manage_staff");
   if (key === "kii_ams_groups") return staffCanWriteData(ctx.staff);
   if (key === "kii_form_custom") return can(ctx.staff, "manage_form");
+  if (key === "kii_hr_settings") return can(ctx.staff, "manage_hr");
+  if (key.startsWith("kii_hr_")) return false;
   if (ctx.staff) {
     /* staff may only touch an applicant's stored form when sending it back for revision */
     if (key.startsWith("kii_app_")) return can(ctx.staff, "edit_applicants") || can(ctx.staff, "make_decisions") || can(ctx.staff, "manage_staff");
@@ -229,6 +331,11 @@ function applyItems(ctx, op, rejected) {
     let next = { ...item };
     if (key === "kii_users" || key === "kii_staff") for (const f of SECRET) if (!(f in item) && cur && f in cur) next[f] = cur[f];
     if (st) {
+      if (key.startsWith("kii_hr_")) {
+        const r = hrWrite(st, key, cur, item);
+        if (!r) { rejected.push(key + ":" + idOf(item)); continue; }
+        next = r;
+      }
       if (key === "kii_ams_applicants") {
         const allow = recAllowedFields(st);
         if (!staffCanWriteData(st) || (!cur && allow)) { rejected.push(key + ":" + idOf(item)); continue; }
@@ -284,6 +391,7 @@ function applyItems(ctx, op, rejected) {
       && !(key === "kii_ams_applicants" && !can(st, "edit_applicants") && !can(st, "manage_staff"))
       && !(key === "kii_users" && !can(st, "manage_staff"))
       && !(key === "kii_ams_prs" && !can(st, "manage_procurement") && cur.requester?.id !== st.id)
+      && !(key.startsWith("kii_hr_") && !hrCanRemove(st, key))
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);
   }
@@ -358,6 +466,7 @@ function nextCode(area) {
 const diskName = id => crypto.createHash("sha256").update(id).digest("hex");
 function referencedBy(state, id) { return Object.values(state).some(v => typeof v === "string" && v.includes(JSON.stringify(id).slice(1, -1))); }
 function canReadFile(ctx, rec) {
+  if (String(rec.id).startsWith("hr/")) return !!ctx.staff && hrFileAllowed(ctx.staff, rec.id, rec.owner);
   if (ctx.staff) return true;
   if (!ctx.applicant) return false;
   return rec.owner === ctx.applicant || referencedBy(stateFor(ctx), rec.id);
@@ -562,6 +671,63 @@ async function api(req, res, url) {
     q.sessDelSubject.run(subject, isStaff ? (ctx.tokens.staff || "") : (ctx.tokens.applicant || ""));
     return send(res, 200, { ok: true });
   }
+  /* ---------- public careers: open vacancies and applications (no account needed) ---------- */
+  if (route === "GET /api/jobs") {
+    const jobs = json("kii_hr_jobs", []).filter(jobOpen).map(j => {
+      const o = Object.fromEntries(PUBLIC_JOB.filter(f => f in j).map(f => [f, j[f]]));
+      if (!j.showSalary) { delete o.salaryMin; delete o.salaryMax; }
+      return o;
+    });
+    return send(res, 200, { ok: true, jobs });
+  }
+  if (route === "POST /api/apply") {
+    /* 10 applications per hour per network; a filled hidden "website" field marks a bot */
+    const ipId = "apply:" + (req.socket.remoteAddress || "?"), rl = q.lockGet.get(ipId) || { n: 0, until: 0 };
+    if (rl.until <= Date.now()) { rl.n = 0; rl.until = Date.now() + 3600000; }
+    if (++rl.n > 10) { q.lockPut.run(ipId, rl.n, rl.until); return send(res, 429, { error: "Too many applications from this network. Please try again later." }); }
+    q.lockPut.run(ipId, rl.n, rl.until);
+    const b = await readJson(req);
+    if (b.website) return send(res, 200, { ok: true, ref: "KII-" + crypto.randomBytes(3).toString("hex").toUpperCase() });
+    const job = json("kii_hr_jobs", []).find(j => j.id === b.jobId);
+    if (!jobOpen(job)) return send(res, 400, { error: "This vacancy is no longer accepting applications." });
+    const str = (v, n = 300) => String(v ?? "").trim().slice(0, n);
+    const email = lc(str(b.email, 200)), name = str(b.name, 120);
+    if (!name || !EMAIL_RE.test(email)) return send(res, 400, { error: "Please enter your full name and a valid email address." });
+    if (!b.consent) return send(res, 400, { error: "Please accept the privacy notice." });
+    const cands = json("kii_hr_candidates", []);
+    if (cands.some(c => c.jobId === job.id && lc(c.email) === email)) return send(res, 409, { error: "You have already applied for this position. We will be in touch." });
+    /* validate every file before writing any: allowed extension, real document signature, 5 MB cap */
+    const files = (Array.isArray(b.files) ? b.files : []).slice(0, 2), MAX = 5 * 1024 * 1024, bufs = [];
+    if (!files.some(f => f && f.kind === "cv")) return send(res, 400, { error: "Please attach your CV." });
+    for (const f of files) {
+      const buf = Buffer.from(String(f?.data || ""), "base64");
+      if (!f || !["cv", "cover"].includes(f.kind) || !/\.(pdf|docx?|rtf|odt)$/i.test(String(f.name || "")) || !docSignature(buf))
+        return send(res, 400, { error: "The CV and cover letter must be PDF or Word documents." });
+      if (buf.length > MAX) return send(res, 400, { error: "Each file must be under 5 MB." });
+      bufs.push(buf);
+    }
+    const id = "cand_" + crypto.randomBytes(5).toString("hex");
+    const saved = files.map((f, i) => {
+      const fname = String(f.name).replace(/[^\w.\- ]+/g, "_").slice(0, 120), fid = `hr/cand/${id}/${f.kind}-${fname}`, disk = diskName(fid);
+      fs.writeFileSync(path.join(FILES, disk), bufs[i]);
+      q.filePut.run(fid, "hr", fname, str(f.type, 120) || "application/octet-stream", bufs[i].length, disk, now());
+      return { kind: f.kind, fileId: fid, name: fname, size: bufs[i].length };
+    });
+    const ref = "KII-" + new Date().getFullYear() + "-" + id.slice(5, 10).toUpperCase();
+    const cand = { id, ref, jobId: job.id, jobTitle: job.title, name, email, phone: str(b.phone, 40), location: str(b.location, 120),
+      linkedin: str(b.linkedin, 300), portfolio: str(b.portfolio, 300), experience: str(b.experience, 20),
+      expectedSalary: str(b.expectedSalary, 60), noticePeriod: str(b.noticePeriod, 60), coverLetter: str(b.coverLetter, 6000),
+      answers: (Array.isArray(b.answers) ? b.answers : []).slice(0, 5).map(a => str(a, 2000)), source: str(b.source, 60) || "Careers page",
+      files: saved, stage: "Applied", appliedAt: now(), consentAt: now(), history: [{ stage: "Applied", at: now(), by: "Candidate" }] };
+    store("kii_hr_candidates", [cand, ...cands], "candidate:" + email);
+    const notifs = json("kii_ams_notifs", []);
+    for (const s of json("kii_staff", []).filter(s => s.active && (hrRecruits(s) || s.id === job.hiringManagerId)))
+      notifs.unshift({ id: "n_" + crypto.randomBytes(4).toString("hex"), staffId: s.id, text: `New application: ${name} for "${job.title}"`,
+        link: "admin.html?v=hr&tab=candidate&id=" + id, date: now(), read: false });
+    store("kii_ams_notifs", notifs.slice(0, CAPS.kii_ams_notifs), "server");
+    sendMail(email, `We received your application — ${job.title}`, `Dear ${name},\n\nThank you for applying for the ${job.title} position at the Kurdistan Innovation Institute. Your reference number is ${ref}.\n\nOur team reviews every application carefully. If your profile matches the role, we will contact you about the next steps.\n\nKind regards,\nKII People & Culture`);
+    return send(res, 200, { ok: true, ref });
+  }
   if (route === "POST /api/code") {
     if (!ctx.applicant && !ctx.staff) return send(res, 401, { error: "Please sign in." });
     const { area } = await readJson(req);
@@ -587,6 +753,7 @@ async function api(req, res, url) {
     const id = url.searchParams.get("id") || "";
     if (!id || id.length > 500) return send(res, 400, { error: "Missing file id." });
     const rec = q.fileGet.get(id);
+    if (id.startsWith("hr/") && req.method !== "GET" && !(ctx.staff && hrCanUpload(ctx.staff, id))) return send(res, 403, { error: "Not allowed." });
     if (req.method === "GET") {
       if (!rec || !canReadFile(ctx, rec)) return send(res, 404, { error: "File not found." });
       const file = path.join(FILES, rec.disk);

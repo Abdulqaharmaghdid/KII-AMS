@@ -7,7 +7,8 @@
    Opened without the server (e.g. a plain static host or the automated tests) it does nothing. */
 (function () {
   "use strict";
-  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id" };
+  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id",
+    kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id" };
   const APPEND_KEYS = new Set(["kii_ams_audit"]), PROPS_KEYS = new Set(["kii_ams_chat", "kii_ams_stchat"]);
   const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending", "kii_chat_reads"]);
   const synced = k => typeof k === "string" && k.startsWith("kii_") && !CLIENT_ONLY.has(k);

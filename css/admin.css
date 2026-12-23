@@ -1143,3 +1143,72 @@ html.dark .gsearch-drop .gs-row { color: #e6efe9; }
 html.dark .gsearch-drop .gs-row:hover { background: #1d3529; }
 html.dark .gsearch-drop .gs-row span, html.dark .gsearch-drop .gs-group { color: #9db8aa; }
 html.dark .gsearch-drop .gs-all { border-color: #2c4a3a; }
+
+/* ===================== People & Culture (HR) ===================== */
+.hr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: middle; }
+.cal-cell.hr-weekend { background: #f3f5f8; }
+.cal-cell.hr-holiday { background: #fff7ed; border-color: #fed7aa; }
+.hr-hol { font-size: .58rem; font-weight: 700; color: #c2410c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-grid .cal-cell { min-height: 64px; }
+.hr-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: .72rem; color: #64748b; }
+.hr-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 1px solid #e2e8f0; }
+.hr-legend i.hr-weekend { background: #f3f5f8; } .hr-legend i.hr-holiday { background: #fff7ed; border-color: #fed7aa; }
+.hr-preview { margin-top: 12px; padding: 10px 14px; border-radius: 9px; background: #fff; border: 1px solid #d7e7de; font-size: .85rem; }
+.hr-warn { margin-top: 6px; color: #b91c1c; font-weight: 600; font-size: .8rem; }
+.hr-note { margin-top: 6px; padding: 8px 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: .8rem; }
+.hr-person { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #eef2f6; }
+.hr-person:last-child { border-bottom: 0; }
+.avatar.sm { width: 32px; height: 32px; border-radius: 50%; background: #d1fae5; color: #166e4a; display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; font-weight: 800; flex: none; }
+.hr-ladder { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+.hr-rung { flex: 1; min-width: 118px; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #fbfcfd; position: relative; }
+.hr-rung.done { background: #f0faf4; border-color: #bbe5cc; }
+.hr-rung.now { background: #166e4a; border-color: #166e4a; color: #fff; box-shadow: 0 6px 18px rgba(22,110,74,.25); }
+.hr-rung.target { border-style: dashed; border-color: #7c3aed; }
+.hr-code { font-size: .7rem; font-weight: 800; letter-spacing: .5px; opacity: .75; }
+.hr-ttl { font-weight: 700; font-size: .85rem; }
+.hr-tag { margin-top: 6px; font-size: .62rem; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: #d1fae5; }
+.hr-tag.t { color: #7c3aed; }
+.hr-goal, .hr-review { padding: 10px 0; border-bottom: 1px solid #eef2f6; font-size: .85rem; }
+.hr-goal:last-child, .hr-review:last-child { border-bottom: 0; }
+.hr-review .md-k { display: inline; margin-right: 4px; }
+.hr-skill { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed #eef2f6; font-size: .85rem; }
+.hr-stars { color: #f59e0b; letter-spacing: 1px; white-space: nowrap; }
+.hr-hist { padding: 7px 0; border-bottom: 1px solid #f1f5f9; font-size: .84rem; }
+.hr-alert { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: .85rem; }
+.hr-bar { display: grid; grid-template-columns: 150px 1fr 34px; gap: 10px; align-items: center; font-size: .82rem; margin-bottom: 7px; }
+.hr-bar b { text-align: right; }
+.hr-check { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: .85rem; border-bottom: 1px dashed #eef2f6; cursor: pointer; }
+.hr-check input { accent-color: #166e4a; width: 16px; height: 16px; }
+/* org chart */
+.hr-org { overflow-x: auto; padding: 6px 0 12px; }
+.hr-org ul { list-style: none; margin: 0; padding-left: 22px; border-left: 1.5px solid #d7e7de; }
+.hr-org > ul { border-left: 0; padding-left: 0; }
+.hr-org li { margin: 6px 0; position: relative; }
+.hr-org ul ul li::before { content: ""; position: absolute; left: -22px; top: 18px; width: 18px; border-top: 1.5px solid #d7e7de; }
+.hr-node { display: inline-flex; flex-direction: column; padding: 7px 12px; border: 1px solid #d7e7de; border-radius: 9px; background: #fff; cursor: pointer; min-width: 180px; }
+.hr-node:hover { border-color: #166e4a; box-shadow: 0 4px 12px rgba(22,110,74,.12); }
+.hr-node span { font-size: .72rem; color: #64748b; }
+/* recruitment board */
+.rec-board { display: grid; grid-template-columns: repeat(7, minmax(170px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 10px; }
+.rec-lane { background: #f4f7f9; border-radius: 12px; padding: 0 8px 10px; min-height: 220px; transition: background .15s; }
+.rec-lane.over { background: #e3f3ea; }
+.rec-lane h3 { margin: 0 -8px 8px; padding: 10px 12px 8px; font-size: .78rem; text-transform: uppercase; letter-spacing: .4px; color: #334155; border-radius: 12px 12px 0 0; }
+.rec-lane h3 small { float: right; color: #94a3b8; }
+.rec-card { background: #fff; border: 1px solid #e5eaef; border-radius: 9px; padding: 9px 10px; margin-bottom: 7px; cursor: pointer; font-size: .82rem; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+.rec-card:hover { border-color: #166e4a; }
+.rec-card[draggable="true"] { cursor: grab; }
+.rec-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.rec-empty { color: #cbd5e1; text-align: center; padding: 14px 0; }
+.rec-rate button { background: none; border: 0; font-size: 1.25rem; color: #cbd5e1; cursor: pointer; padding: 0 1px; }
+.rec-rate button.on { color: #f59e0b; }
+.rec-panel { display: flex; flex-wrap: wrap; gap: 6px 16px; max-height: 120px; overflow-y: auto; }
+.rec-letter { background: #f8fafc; border: 1px solid #eef2f6; border-radius: 9px; padding: 12px 14px; font-size: .85rem; line-height: 1.6; max-height: 320px; overflow-y: auto; }
+html.dark .cal-cell.hr-weekend { background: #14251c; }
+html.dark .cal-cell.hr-holiday { background: #3a2410; border-color: #7c4a1d; }
+html.dark .hr-preview, html.dark .hr-node, html.dark .rec-card, html.dark .hr-rung { background: #16241d; border-color: #2c4a3a; color: #e6efe9; }
+html.dark .hr-rung.now { background: #166e4a; }
+html.dark .rec-lane { background: #11201a; }
+html.dark .rec-lane h3 { color: #cfe3d8; }
+html.dark .rec-letter { background: #11201a; border-color: #2c4a3a; }
+html.dark .hr-note { background: #3a2f10; border-color: #6b5718; color: #fde68a; }
+@media (max-width: 860px) { .rec-board { grid-template-columns: repeat(7, 220px); } .hr-bar { grid-template-columns: 100px 1fr 30px; } }

@@ -10,7 +10,7 @@
     "backup": "node tools/backup.cjs",
     "bump": "node tools/bump.cjs",
     "start": "node server/server.cjs",
-    "test:server": "node tests/server.test.cjs && node tests/import.test.cjs"
+    "test:server": "node tests/server.test.cjs && node tests/import.test.cjs && node tests/hr.test.cjs"
   },
   "devDependencies": {
     "jsdom": "29.1.1",
