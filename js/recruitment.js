@@ -11,7 +11,10 @@ const REC_RECOMMEND = ["Strong yes", "Yes", "No", "Strong no"];
 const REC_ONBOARD = ["Offer letter signed", "Contract signed", "ID & certificates collected", "Bank details received",
   "System account created (Team & Roles)", "Equipment & workspace ready", "Welcome / orientation session", "Buddy assigned", "30-60-90 day plan agreed"];
 
-const recCareersUrl = id => new URL("careers.html" + (id ? "?job=" + encodeURIComponent(id) : ""), location.href).href;
+/* share links go to the public careers site: window.KII_PUBLIC_URL (set in admin.html) wins so
+   staff on a private server still hand out the public address; otherwise the current origin */
+const recCareersUrl = id => (String(window.KII_PUBLIC_URL || "").replace(/\/+$/, "") || new URL(".", location.href).href.replace(/\/+$/, "")) +
+  "/careers.html" + (id ? "?job=" + encodeURIComponent(id) : "");
 const recJob = id => hrGet(HRK.JOBS).find(j => j.id === id) || null;
 const recCand = id => hrGet(HRK.CANDS).find(c => c.id === id) || null;
 const recStageChip = s => `<span class="chip" style="background:${REC_COLORS[s] || "#64748b"}1f;color:${REC_COLORS[s] || "#64748b"}">${escA(s)}</span>`;
@@ -42,6 +45,7 @@ function recJobs(body) {
     <div class="ams-card">
       <div class="page-head-row"><div><h3 style="margin:0">Vacancies</h3><div class="sub2">Publish a vacancy, share its link — candidates apply with their CV and cover letter on the public careers page.</div></div>
         <div style="display:flex;gap:8px"><button class="abtn ghost sm" id="shareAll">${IC.doc} Copy careers page link</button>
+          <button class="abtn ghost sm" id="exportJobs" title="Download jobs.json for a static careers site">${IC.doc} Export careers file</button>
           <button class="abtn sm" data-go="?v=hr&tab=job&id=new">${IC.plus} New vacancy</button></div></div>
       <table class="tbl" style="margin-top:12px"><thead><tr><th>Position</th><th>Department</th><th>Type</th><th>Closing</th><th>Applicants</th><th>Status</th><th>Share</th><th></th></tr></thead><tbody>
       ${jobs.map(j => { const n = cands.filter(c => c.jobId === j.id), act = n.filter(c => !["Hired", "Rejected"].includes(c.stage)).length;
@@ -58,8 +62,26 @@ function recJobs(body) {
       <li><b>Create the vacancy</b> with a clear role description, requirements and a hiring manager, then <b>Publish</b>.</li>
       <li><b>Share the link</b> on LinkedIn, social media, universities or by email — each vacancy has its own application link.</li>
       <li><b>Review candidates</b> on the pipeline board: screen, interview with structured scorecards, assess, then make an offer.</li>
-      <li><b>Hire &amp; onboard</b> — the onboarding checklist and “Create employee profile” move the new hire straight into HR.</li></ol></div>`;
+      <li><b>Hire &amp; onboard</b> — the onboarding checklist and “Create employee profile” move the new hire straight into HR.</li></ol>
+      <div class="sub2" style="margin-top:8px"><b>Publishing to a static site (e.g. GitHub Pages):</b> the careers page reaches this server when it is deployed and
+      <code>window.KII_API_BASE</code> is set in <code>careers.html</code>. Without a server, click <b>Export careers file</b>, commit the downloaded
+      <code>jobs.json</code> to the site root, and set <code>window.KII_CAREERS_EMAIL</code> — candidates then see real vacancies and apply by a pre-filled email.</div></div>`;
   $ams("#shareAll", body).addEventListener("click", () => recCopy(recCareersUrl()));
+  $ams("#exportJobs", body).addEventListener("click", () => {
+    /* same public field set and salary rule as GET /api/jobs in server.cjs */
+    const FIELDS = ["id", "title", "department", "location", "type", "workplace", "level", "openings", "closing", "about",
+      "responsibilities", "requirements", "niceToHave", "benefits", "questions", "postedAt", "salaryMin", "salaryMax", "currency", "showSalary"];
+    const data = hrGet(HRK.JOBS).filter(j => j.status === "Open" && (!j.closing || j.closing >= hrToday())).map(j => {
+      const o = Object.fromEntries(FIELDS.filter(f => f in j).map(f => [f, j[f]]));
+      if (!j.showSalary) { delete o.salaryMin; delete o.salaryMax; }
+      return o;
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    a.download = "jobs.json"; a.click(); URL.revokeObjectURL(a.href);
+    amsAudit(staff.name, "Careers file exported", `${data.length} open vacancy(ies) written to jobs.json`);
+    alert(`jobs.json downloaded (${data.length} open vacancies).\n\nCommit it to the site root next to careers.html so the static careers page can list these positions.`);
+  });
   $$ams("[data-copy]", body).forEach(b => b.addEventListener("click", () => recCopy(recCareersUrl(b.dataset.copy))));
   $$ams("[data-jstat]", body).forEach(b => b.addEventListener("click", () => {
     const j = recJob(b.dataset.jstat); if (!j) return;

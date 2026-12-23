@@ -502,6 +502,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function api(req, res, url) {
   const route = req.method + " " + url.pathname;
+  /* careers.html can run on a static host (e.g. GitHub Pages) and reach this server cross-origin
+     via KII_API_BASE. /api/jobs and /api/apply are anonymous by design, so CORS is safe for them. */
+  const CORS_PUBLIC = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-KII", "Access-Control-Max-Age": "86400" };
+  if (req.method === "OPTIONS" && (url.pathname === "/api/jobs" || url.pathname === "/api/apply")) { res.writeHead(204, CORS_PUBLIC); return res.end(); }
   if (req.method !== "GET" && req.headers["x-kii"] !== "1") return send(res, 403, { error: "Missing request header." }); // CSRF guard
   const ctx = context(req);
 
@@ -678,32 +683,33 @@ async function api(req, res, url) {
       if (!j.showSalary) { delete o.salaryMin; delete o.salaryMax; }
       return o;
     });
-    return send(res, 200, { ok: true, jobs });
+    return send(res, 200, { ok: true, jobs }, CORS_PUBLIC);
   }
   if (route === "POST /api/apply") {
+    const sendP = (st, body) => send(res, st, body, CORS_PUBLIC);
     /* 10 applications per hour per network; a filled hidden "website" field marks a bot */
     const ipId = "apply:" + (req.socket.remoteAddress || "?"), rl = q.lockGet.get(ipId) || { n: 0, until: 0 };
     if (rl.until <= Date.now()) { rl.n = 0; rl.until = Date.now() + 3600000; }
-    if (++rl.n > 10) { q.lockPut.run(ipId, rl.n, rl.until); return send(res, 429, { error: "Too many applications from this network. Please try again later." }); }
+    if (++rl.n > 10) { q.lockPut.run(ipId, rl.n, rl.until); return sendP(429, { error: "Too many applications from this network. Please try again later." }); }
     q.lockPut.run(ipId, rl.n, rl.until);
     const b = await readJson(req);
-    if (b.website) return send(res, 200, { ok: true, ref: "KII-" + crypto.randomBytes(3).toString("hex").toUpperCase() });
+    if (b.website) return sendP(200, { ok: true, ref: "KII-" + crypto.randomBytes(3).toString("hex").toUpperCase() });
     const job = json("kii_hr_jobs", []).find(j => j.id === b.jobId);
-    if (!jobOpen(job)) return send(res, 400, { error: "This vacancy is no longer accepting applications." });
+    if (!jobOpen(job)) return sendP(400, { error: "This vacancy is no longer accepting applications." });
     const str = (v, n = 300) => String(v ?? "").trim().slice(0, n);
     const email = lc(str(b.email, 200)), name = str(b.name, 120);
-    if (!name || !EMAIL_RE.test(email)) return send(res, 400, { error: "Please enter your full name and a valid email address." });
-    if (!b.consent) return send(res, 400, { error: "Please accept the privacy notice." });
+    if (!name || !EMAIL_RE.test(email)) return sendP(400, { error: "Please enter your full name and a valid email address." });
+    if (!b.consent) return sendP(400, { error: "Please accept the privacy notice." });
     const cands = json("kii_hr_candidates", []);
-    if (cands.some(c => c.jobId === job.id && lc(c.email) === email)) return send(res, 409, { error: "You have already applied for this position. We will be in touch." });
+    if (cands.some(c => c.jobId === job.id && lc(c.email) === email)) return sendP(409, { error: "You have already applied for this position. We will be in touch." });
     /* validate every file before writing any: allowed extension, real document signature, 5 MB cap */
     const files = (Array.isArray(b.files) ? b.files : []).slice(0, 2), MAX = 5 * 1024 * 1024, bufs = [];
-    if (!files.some(f => f && f.kind === "cv")) return send(res, 400, { error: "Please attach your CV." });
+    if (!files.some(f => f && f.kind === "cv")) return sendP(400, { error: "Please attach your CV." });
     for (const f of files) {
       const buf = Buffer.from(String(f?.data || ""), "base64");
       if (!f || !["cv", "cover"].includes(f.kind) || !/\.(pdf|docx?|rtf|odt)$/i.test(String(f.name || "")) || !docSignature(buf))
-        return send(res, 400, { error: "The CV and cover letter must be PDF or Word documents." });
-      if (buf.length > MAX) return send(res, 400, { error: "Each file must be under 5 MB." });
+        return sendP(400, { error: "The CV and cover letter must be PDF or Word documents." });
+      if (buf.length > MAX) return sendP(400, { error: "Each file must be under 5 MB." });
       bufs.push(buf);
     }
     const id = "cand_" + crypto.randomBytes(5).toString("hex");
@@ -726,7 +732,7 @@ async function api(req, res, url) {
         link: "admin.html?v=hr&tab=candidate&id=" + id, date: now(), read: false });
     store("kii_ams_notifs", notifs.slice(0, CAPS.kii_ams_notifs), "server");
     sendMail(email, `We received your application — ${job.title}`, `Dear ${name},\n\nThank you for applying for the ${job.title} position at the Kurdistan Innovation Institute. Your reference number is ${ref}.\n\nOur team reviews every application carefully. If your profile matches the role, we will contact you about the next steps.\n\nKind regards,\nKII People & Culture`);
-    return send(res, 200, { ok: true, ref });
+    return sendP(200, { ok: true, ref });
   }
   if (route === "POST /api/code") {
     if (!ctx.applicant && !ctx.staff) return send(res, 401, { error: "Please sign in." });

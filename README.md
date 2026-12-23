@@ -36,6 +36,13 @@ emails for recorded notifications; when unset, nothing leaves the server.
   volume once: `fly volumes create kii_data --size 1`).
 - The repo's GitHub Pages site serves the static pages in browser-only mode; every push to `main`
   republishes it automatically.
+- **Careers on Pages:** once the server is deployed, set `window.KII_API_BASE` in `careers.html`
+  to the server URL (e.g. `https://kii-ams.fly.dev`) — vacancies and applications then work
+  cross-origin (`/api/jobs` and `/api/apply` allow CORS). Without a server, use
+  **Export careers file** in HR → Vacancies to download `jobs.json`, commit it to the site root,
+  and set `window.KII_CAREERS_EMAIL` — candidates see real vacancies and apply by a pre-filled
+  email. If staff copy share links from a private URL, set `window.KII_PUBLIC_URL` in
+  `admin.html` to the public site address so links point to Pages.
 - After changing files under `js/` or `css/`, run `npm run bump` so browsers pick up the new
   versions (`?v=srv-…` tags), then commit and push.
 

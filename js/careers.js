@@ -1,7 +1,8 @@
 /* ===== Public careers page: open positions, job detail, online application (CV + cover letter) =====
-   Served by server.cjs: vacancies come from GET /api/jobs and applications go to POST /api/apply, which
-   validates the files and stores them where only recruiters can open them. On a static host (demo) the
-   page reads and writes this browser's storage instead. */
+   Vacancies come from GET /api/jobs and applications go to POST /api/apply, which validates the files
+   and stores them where only recruiters can open them. The API is same-origin when server.cjs serves
+   the page; on a static host (e.g. GitHub Pages) set window.KII_API_BASE in careers.html to the
+   deployed server URL. With no API at all the page falls back to this browser's storage (demo). */
 (function () {
   "use strict";
   const KIII = window.KIII || { t: s => s, STR: {}, mountSwitcher() {}, translatePage() {} };
@@ -17,6 +18,9 @@
     "All departments": { ku: "هەموو بەشەکان", ar: "جميع الأقسام" },
     "All types": { ku: "هەموو جۆرەکان", ar: "جميع الأنواع" },
     "No open positions right now.": { ku: "لە ئێستادا هیچ پۆستێکی بەردەست نییە.", ar: "لا توجد وظائف متاحة حالياً." },
+    "We can't reach the recruitment server right now.": { ku: "لە ئێستادا ناتوانین پەیوەندی بە سێرڤەری دامەزراندنەوە بکەین.", ar: "لا يمكننا الوصول إلى خادم التوظيف حالياً." },
+    "Please try again in a few minutes.": { ku: "تکایە دوای چەند خولەکێک دووبارە هەوڵبدەرەوە.", ar: "يرجى المحاولة مرة أخرى بعد بضع دقائق." },
+    "Please try again in a few minutes, or email your CV to": { ku: "تکایە دوای چەند خولەکێک دووبارە هەوڵبدەرەوە، یان سی ڤییەکەت بنێرە بۆ", ar: "يرجى المحاولة مرة أخرى بعد بضع دقائق، أو أرسل سيرتك الذاتية إلى" },
     "New roles are posted here first — please check back soon.": { ku: "پۆستە نوێیەکان یەکەمجار لێرە بڵاودەکرێنەوە — تکایە دواتر سەردان بکەرەوە.", ar: "تُنشر الوظائف الجديدة هنا أولاً — يرجى العودة قريباً." },
     "View & apply": { ku: "بینین و پێشکەشکردن", ar: "عرض والتقديم" },
     "Apply by": { ku: "دوا وادەی پێشکەشکردن", ar: "آخر موعد للتقديم" },
@@ -71,6 +75,11 @@
     "Files must be PDF or Word documents up to 5 MB.": { ku: "پەڕگەکان دەبێت PDF یان Word بن و تا ٥ مێگابایت.", ar: "يجب أن تكون الملفات بصيغة PDF أو Word وبحجم لا يتجاوز ٥ ميغابايت." },
     "Please accept the privacy notice.": { ku: "تکایە ئاگادارنامەی تایبەتمەندی قبوڵ بکە.", ar: "يرجى قبول إشعار الخصوصية." },
     "Something went wrong. Please try again.": { ku: "هەڵەیەک ڕوویدا. تکایە دووبارە هەوڵ بدەرەوە.", ar: "حدث خطأ ما. يرجى المحاولة مرة أخرى." },
+    "Online applications are temporarily unavailable.": { ku: "پێشکەشکردنی ئۆنلاین بۆ ئێستا بەردەست نییە.", ar: "التقديم عبر الإنترنت غير متاح مؤقتاً." },
+    "Please check back soon.": { ku: "تکایە بەم زووانە سەردان بکەرەوە.", ar: "يرجى العودة قريباً." },
+    "Send application by email": { ku: "داواکارییەکە بە ئیمەیڵ بنێرە", ar: "أرسل الطلب بالبريد الإلكتروني" },
+    "Your email app will open with your application details — please attach your CV before sending.": { ku: "بەرنامەی ئیمەیڵەکەت بە وردەکاریی داواکارییەکەت دەکرێتەوە — تکایە پێش ناردن سی ڤییەکەت هاوپێچ بکە.", ar: "سيفتح بريدك الإلكتروني مع تفاصيل طلبك — يرجى إرفاق سيرتك الذاتية قبل الإرسال." },
+    "Your email draft is ready — press Send in your email app, and remember to attach your CV file.": { ku: "ڕەشنووسی ئیمەیڵەکەت ئامادەیە — لە بەرنامەی ئیمەیڵەکەت Send دابگرە، و لەبیر مەکە پەڕگەی سی ڤی هاوپێچ بکەیت.", ar: "مسودة بريدك جاهزة — اضغط إرسال في تطبيق البريد، وتذكر إرفاق ملف سيرتك الذاتية." },
     "openings": { ku: "شوێنی بەتاڵ", ar: "شواغر" },
     "KII is an equal-opportunity employer. We welcome applicants of every background, gender and ability.": { ku: "KII خاوەنکارێکی یەکسانی هەلە. بەخێرهاتنی پێشکەشکارانی هەموو پاشخان، ڕەگەز و توانایەک دەکەین.", ar: "KII جهة توظيف تتيح فرصاً متكافئة، ونرحب بالمتقدمين من جميع الخلفيات والأجناس والقدرات." },
   });
@@ -80,13 +89,32 @@
   const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
   const fmt = iso => iso ? KII.fmtDate(iso) : "";
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, MAX = 5 * 1024 * 1024, EXT = /\.(pdf|docx?|rtf|odt)$/i;
-  let jobs = [];
+  let jobs = [], apiDown = false, staticMode = false;
+  /* API base for the public endpoints: "" when the page is served by server.cjs itself;
+     on a static host (e.g. GitHub Pages) set window.KII_API_BASE in careers.html to the
+     deployed server URL. When neither exists the page falls back to per-browser demo data. */
+  const REMOTE = String(window.KII_API_BASE || "").replace(/\/+$/, "");
+  const apiBase = () => (window.KIIServer?.enabled ? "" : REMOTE);
+  const apiPost = async (path, body) => {
+    const r = await fetch(apiBase() + path, { method: "POST", headers: { "X-KII": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    let json = {}; try { json = await r.json(); } catch { }
+    return { ok: r.ok, status: r.status, json };
+  };
 
   async function load() {
-    if (window.KIIServer?.enabled) {
-      try { const r = await fetch("/api/jobs"); jobs = (await r.json()).jobs || []; } catch { jobs = []; }
+    if (window.KIIServer?.enabled || REMOTE) {
+      try { const r = await fetch(apiBase() + "/api/jobs"); jobs = r.ok ? ((await r.json()).jobs || []) : (apiDown = true, []); }
+      catch { apiDown = true; jobs = []; }
+      /* a configured remote that fails means "the site can't reach the recruitment server",
+         not "there are no jobs" — show the unreachable state instead of the demo fallback */
     } else {
-      try { jobs = (JSON.parse(localStorage.getItem("kii_hr_jobs")) || []).filter(j => j.status === "Open" && (!j.closing || j.closing >= today())); } catch { jobs = []; }
+      /* static hosting: a jobs.json exported from HR → Vacancies ("Export careers file") lists the
+         real vacancies; applications then go by pre-filled email (KII_CAREERS_EMAIL) */
+      try {
+        const r = await fetch("jobs.json"); const data = r.ok ? await r.json() : null;
+        if (Array.isArray(data)) { jobs = data.filter(j => j && j.id && (!j.closing || j.closing >= today())); staticMode = true; }
+      } catch { }
+      if (!staticMode) try { jobs = (JSON.parse(localStorage.getItem("kii_hr_jobs")) || []).filter(j => j.status === "Open" && (!j.closing || j.closing >= today())); } catch { jobs = []; }
     }
     render();
   }
@@ -106,7 +134,11 @@
           <select id="cd"><option value="">${T("All departments")}</option>${depts.map(d => `<option>${esc(d)}</option>`).join("")}</select>
           <select id="ct"><option value="">${T("All types")}</option>${types.map(d => `<option value="${esc(d)}">${esc(T(d))}</option>`).join("")}</select></div>
           <div id="jobList"></div>`
-        : `<div class="car-empty"><b>${T("No open positions right now.")}</b><p>${T("New roles are posted here first — please check back soon.")}</p></div>`}
+        : apiDown
+          ? `<div class="car-empty"><b>${T("We can't reach the recruitment server right now.")}</b><p>${window.KII_CAREERS_EMAIL
+            ? `${T("Please try again in a few minutes, or email your CV to")} <a href="mailto:${esc(window.KII_CAREERS_EMAIL)}">${esc(window.KII_CAREERS_EMAIL)}</a>.`
+            : T("Please try again in a few minutes.")}</p></div>`
+          : `<div class="car-empty"><b>${T("No open positions right now.")}</b><p>${T("New roles are posted here first — please check back soon.")}</p></div>`}
         <p class="car-eeo">${T("KII is an equal-opportunity employer. We welcome applicants of every background, gender and ability.")}</p></div>`;
     if (!jobs.length) return;
     const paint = () => {
@@ -149,7 +181,9 @@
         <aside class="card car-apply" id="applyCard">
           <h2>${T("Apply for this position")}</h2>
           <div id="carAlert" class="alert alert-error hidden"></div>
-          <form id="applyForm" novalidate>
+          ${staticMode && !window.KII_CAREERS_EMAIL
+            ? `<div class="car-empty"><b>${T("Online applications are temporarily unavailable.")}</b><p>${T("Please check back soon.")}</p></div>`
+            : `<form id="applyForm" novalidate>
             <div class="field"><label>${T("Full name")} <span class="req">*</span></label><input type="text" name="name" maxlength="120" required autocomplete="name"></div>
             <div class="grid-2">
               <div class="field"><label>${T("Email")} <span class="req">*</span></label><input type="email" name="email" maxlength="160" required autocomplete="email"></div>
@@ -169,14 +203,15 @@
             <div class="field"><label>${T("Cover letter file")} <span class="muted">(${T("Optional")})</span></label><input type="file" name="coverFile" accept=".pdf,.doc,.docx,.rtf,.odt"></div>
             <div class="car-hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
             <label class="car-consent"><input type="checkbox" name="consent"> ${T("I agree that KII may store and process my application to assess it for this and similar roles, and delete it on request.")}</label>
-            <button class="btn btn-block" id="applyBtn">${T("Submit application")}</button>
-          </form>
+            <button class="btn btn-block" id="applyBtn">${T(staticMode ? "Send application by email" : "Submit application")}</button>
+            ${staticMode ? `<div class="hint" style="margin-top:8px">${T("Your email app will open with your application details — please attach your CV before sending.")}</div>` : ""}
+          </form>`}
         </aside>
       </div>`;
     document.getElementById("copyLink").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(share); alert(T("Link copied.")); } catch { prompt(T("Copy link"), share); }
     });
-    document.getElementById("applyForm").addEventListener("submit", e => submit(e, j));
+    document.getElementById("applyForm")?.addEventListener("submit", e => submit(e, j));
   }
 
   const toB64 = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(file); });
@@ -198,12 +233,31 @@
       coverLetter: val("coverLetter"), answers, consent: true, website: f.website.value };
     try {
       let ref;
-      if (window.KIIServer?.enabled) {
+      if (window.KIIServer?.enabled || REMOTE) {
         payload.files = [{ kind: "cv", name: cv.name, type: cv.type, data: await toB64(cv) }];
         if (cover) payload.files.push({ kind: "cover", name: cover.name, type: cover.type, data: await toB64(cover) });
-        const r = await KIIServer.post("/api/apply", payload);
+        const r = window.KIIServer?.enabled ? await KIIServer.post("/api/apply", payload) : await apiPost("/api/apply", payload);
         if (!r.ok) throw new Error(r.json?.error || "Something went wrong. Please try again.");
         ref = r.json.ref;
+      } else if (staticMode && window.KII_CAREERS_EMAIL) {
+        /* static site without an application server: hand the application to the
+           candidate's email client; they attach the files before sending */
+        const lines = [
+          `Position: ${j.title}${j.department ? " (" + j.department + ")" : ""}`,
+          `Name: ${payload.name}`, `Email: ${payload.email}`, `Phone: ${payload.phone}`,
+          payload.location && `City: ${payload.location}`,
+          payload.experience && `Relevant experience: ${payload.experience} years`,
+          payload.expectedSalary && `Expected monthly salary: ${payload.expectedSalary}`,
+          payload.noticePeriod && `Notice period: ${payload.noticePeriod}`,
+          payload.linkedin && `LinkedIn: ${payload.linkedin}`,
+          payload.portfolio && `Portfolio: ${payload.portfolio}`,
+          payload.source && `Heard via: ${payload.source}`,
+          ...(j.questions || []).map((q, i) => `${q}\n${payload.answers[i] || ""}`),
+          payload.coverLetter && `Cover letter:\n${payload.coverLetter}`,
+          "", `ATTACHMENTS — please attach before sending: CV = ${cv.name}${cover ? `, cover letter = ${cover.name}` : ""}`,
+        ].filter(x => x !== false && x != null && x !== "");
+        location.href = `mailto:${encodeURIComponent(window.KII_CAREERS_EMAIL)}?subject=${encodeURIComponent(`Job application: ${j.title} — ${payload.name}`)}&body=${encodeURIComponent(lines.join("\n").slice(0, 8000))}`;
+        done(null, j); return;
       } else ref = await saveLocally(payload, j, cv, cover);
       done(ref, j);
     } catch (err) {
@@ -228,7 +282,8 @@
   }
   function done(ref, j) {
     document.getElementById("applyCard").innerHTML = `<div class="car-done"><div class="car-tick">✓</div><h2>${T("Application received")}</h2>
-      <p>${T("Thank you for applying. Your reference number is")} <b>${esc(ref)}</b>.</p>
+      <p>${ref ? `${T("Thank you for applying. Your reference number is")} <b>${esc(ref)}</b>.`
+        : T("Your email draft is ready — press Send in your email app, and remember to attach your CV file.")}</p>
       <h3>${T("What happens next")}</h3><ol><li>${T("Our team reviews every application carefully.")}</li><li>${T("If your profile matches, we will invite you to an interview.")}</li><li>${T("We aim to update every candidate, whatever the outcome.")}</li></ol>
       <a class="btn btn-secondary" href="careers.html">${T("See other positions")}</a></div>`;
     document.getElementById("applyCard").scrollIntoView({ behavior: "smooth" });
