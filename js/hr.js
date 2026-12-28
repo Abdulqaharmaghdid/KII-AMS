@@ -74,7 +74,8 @@ const hrMoney = (n, cur = "USD") => `${(+n || 0).toLocaleString(undefined, { min
 const hrDays = n => `${+n % 1 ? (+n).toFixed(1) : +n} day${+n === 1 ? "" : "s"}`;
 const hrMonthName = ym => hrDate(ym + "-01").toLocaleDateString(undefined, { month: "long", year: "numeric" });
 const HR_CHIP = { Pending: "chip-pending", Approved: "chip-approved", Rejected: "chip-rejected", Cancelled: "chip-inactive",
-  Draft: "chip-open", Issued: "chip-done", Open: "chip-active", Closed: "chip-inactive", Active: "chip-active",
+  Draft: "chip-open", Verified: "chip-pending", Issued: "chip-done", Paid: "chip-done",
+  Open: "chip-active", Closed: "chip-inactive", Active: "chip-active",
   Probation: "chip-pending", "On notice": "chip-overdue", Left: "chip-inactive" };
 const hrChip = s => `<span class="chip ${HR_CHIP[s] || "chip-stage"}">${escA(s || "—")}</span>`;
 const hrLines = txt => String(txt || "").split("\n").map(x => x.trim()).filter(Boolean);
@@ -84,7 +85,7 @@ const hrAmountsText = list => (list || []).map(a => `${a.name}: ${a.amount}`).jo
 const hrTabs = (base, list, active) => `<div class="ams-tabs">${list.map(([id, lbl]) =>
   `<a href="${base}&tab=${id}" class="${active === id ? "active" : ""}">${lbl}</a>`).join("")}</div>`;
 const hrIsHR = () => can("manage_hr");
-const hrSeesPay = () => can("manage_hr") || can("manage_payroll");
+const hrSeesPay = () => can("manage_payroll");
 const hrRecruits = () => can("manage_recruitment") || can("manage_hr");
 const hrAnyPerm = () => hrIsHR() || can("manage_payroll") || can("manage_recruitment");
 
@@ -135,9 +136,9 @@ const hrIsWorkday = iso => !hrIsWeekend(iso) && !hrHoliday(iso);
 /* working days in [from, to], optionally clipped to one calendar year; a half day counts 0.5 */
 function hrWorkdays(from, to, half, year) {
   if (!from || !to || to < from) return 0;
-  if (half && from === to) return hrIsWorkday(from) ? 0.5 : 0;
   let a = from, b = to;
   if (year) { a = a < `${year}-01-01` ? `${year}-01-01` : a; b = b > `${year}-12-31` ? `${year}-12-31` : b; if (b < a) return 0; }
+  if (half && a === b) return hrIsWorkday(a) ? 0.5 : 0;
   let n = 0;
   for (let d = hrDate(a); hrIso(d) <= b; d.setDate(d.getDate() + 1)) if (hrIsWorkday(hrIso(d))) n++;
   return n;

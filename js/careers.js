@@ -281,7 +281,7 @@
     return ref;
   }
   function done(ref, j) {
-    document.getElementById("applyCard").innerHTML = `<div class="car-done"><div class="car-tick">✓</div><h2>${T("Application received")}</h2>
+    document.getElementById("applyCard").innerHTML = `<div class="car-done"><div class="car-tick">✓</div><h2>${T(ref ? "Application received" : "Email draft prepared")}</h2>
       <p>${ref ? `${T("Thank you for applying. Your reference number is")} <b>${esc(ref)}</b>.`
         : T("Your email draft is ready — press Send in your email app, and remember to attach your CV file.")}</p>
       <h3>${T("What happens next")}</h3><ol><li>${T("Our team reviews every application carefully.")}</li><li>${T("If your profile matches, we will invite you to an interview.")}</li><li>${T("We aim to update every candidate, whatever the outcome.")}</li></ol>

@@ -211,7 +211,7 @@ function viewProcurement(el) {
       <div class="page-sub">Purchase requests, quotations, purchase orders and reception — from request to delivery</div></div>
       <a class="abtn sm" href="?v=procurement&new=1">${IC.plus} New Purchase Request</a>
     </div>
-    <div class="stat-grid" style="grid-template-columns:repeat(4,1fr)">
+    <div class="stat-grid cols4">
       ${statCard("#b45309", "#fef3c7", IC.alertc, sets.action.length, "Needs My Action")}
       ${statCard("#2563eb", "#dbeafe", IC.box, sets.open.length, "In Progress")}
       ${statCard("#15803d", "#d1fae5", IC.shield, all.filter(p => p.status === "completed").length, "Completed")}

@@ -7,6 +7,9 @@ process.removeAllListeners("warning"); // node:sqlite prints an "experimental" n
 const http = require("http"), fs = require("fs"), path = require("path"), crypto = require("crypto"), os = require("os"), vm = require("vm");
 const { DatabaseSync } = require("node:sqlite");
 const { autoBackup } = require("./backup.cjs");
+const Relations = require("../js/public-relations.js");
+const Communications = require("../js/communications.js");
+const teamCalendarFeed = require("../js/team-calendar.js");
 
 const PORT = +process.env.PORT || 8091, HOST = process.env.HOST || "0.0.0.0";
 const ROOT = path.resolve(__dirname, ".."), DATA = process.env.KII_DATA_DIR || path.join(ROOT, "data"), FILES = path.join(DATA, "files");
@@ -119,18 +122,21 @@ function endSession(req, res, kind) {
 }
 function addCookie(res, c) { const prev = res.getHeader("Set-Cookie") || []; res.setHeader("Set-Cookie", [...prev, c]); }
 const HR_PERMS = ["manage_hr", "manage_payroll", "manage_recruitment"];
-const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && (perm === "manage_form" || HR_PERMS.includes(perm)));
+const XR_PERMS = ["view_ext_relations", "manage_ext_relations"];
+const can = (staff, perm) => !!staff && (staff.perms || []).includes(perm) || (staff?.role === "master_admin" && (perm === "manage_form" || HR_PERMS.includes(perm) || XR_PERMS.includes(perm)));
 const who = ctx => ctx.staff ? "staff:" + ctx.staff.id : ctx.applicant ? "applicant:" + ctx.applicant : "anonymous";
 const BAD_KEY = k => k === "__proto__" || k === "constructor" || k === "prototype"; // never let user input become a magic object key
 
 /* ---------- access rules ---------- */
 const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending"]);
-const SERVER_ONLY = new Set(["kii_code_counters", "kii_chat_reads"]);
+const SERVER_ONLY = new Set(["kii_code_counters", "kii_chat_reads", "kii_relations", "kii_communications"]);
 const PUBLIC = new Set(["kii_ams_settings", "kii_form_custom", "kii_form_schema", "kii_ams_seeded_v1", "kii_ams_clean_v1"]);
 const SECRET = ["passHash", "passSalt", "password"];
-const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id",
-  kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id" };
-const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit", "kii_ams_itasks", "kii_hr_leave", "kii_hr_payslips", "kii_hr_candidates"]);
+const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id", kii_ams_announce: "id",
+  kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id",
+  kii_ams_expenses: "id", kii_ams_budgets: "id",
+  kii_ams_partners: "id", kii_ams_agreements: "id", kii_ams_engagements: "id" };
+const NEWEST_FIRST = new Set(["kii_ams_notifs", "kii_ams_messages", "kii_ams_audit", "kii_ams_itasks", "kii_hr_leave", "kii_hr_payslips", "kii_hr_candidates", "kii_ams_expenses", "kii_ams_budgets", "kii_ams_engagements"]);
 const CAPS = { kii_ams_notifs: 5000, kii_ams_messages: 5000, kii_ams_audit: 5000 };
 /* staff-only parts of a case record: hidden from the applicant and never writable by them */
 const APPLICANT_HIDDEN = ["evaluations", "decisions", "kpis", "kpiSheets", "checklist", "procurement", "documents", "meetings",
@@ -153,8 +159,77 @@ const HR_DIRECTORY = ["id", "name", "email", "department", "jobTitle", "managerI
 const HR_SELF_FIELDS = ["personal", "emergency", "skills", "goals", "selfAssessment"];
 const HR_MANAGER_FIELDS = ["goals", "reviews", "devPlan"];
 const LEAVE_DECISION = ["status", "decidedBy", "decidedById", "decidedAt", "decisionNote", "history"];
-const hrSeesPay = st => can(st, "manage_hr") || can(st, "manage_payroll");
+const hrSeesPay = st => can(st, "manage_payroll");
 const hrRecruits = st => can(st, "manage_recruitment") || can(st, "manage_hr");
+/* server-side working-day + balance engine — the client preview warns, but the
+   server must enforce balances itself (same rules as hrWorkdays/hrBalance in js/hr.js) */
+function hrWorkdaysSrv(from, to, half, year, set) {
+  const weekend = set.weekend || [5, 6];
+  const hols = new Set((set.holidays || []).flatMap(h => [h.date, h.md].filter(Boolean)));
+  const isWork = iso => !weekend.includes(new Date(iso + "T12:00:00").getDay()) && !hols.has(iso) && !hols.has(iso.slice(5));
+  if (!from || !to || to < from) return 0;
+  let a = from, b = to;
+  if (year) { a = a < `${year}-01-01` ? `${year}-01-01` : a; b = b > `${year}-12-31` ? `${year}-12-31` : b; if (b < a) return 0; }
+  if (half && a === b) return isWork(a) ? 0.5 : 0;
+  let n = 0;
+  for (const d = new Date(a + "T12:00:00"); ; d.setDate(d.getDate() + 1)) {
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (iso > b) break;
+    if (isWork(iso)) n++;
+  }
+  return n;
+}
+const hrFirstYearSrv = () => Math.min(new Date().getFullYear(),
+  ...json("kii_hr_leave", []).map(r => +String(r.from).slice(0, 4)).filter(Boolean));
+function hrBalanceSrv(empId, typeId, year, noCarry = false) {
+  const set = json("kii_hr_settings", {}), t = (set.leaveTypes || []).find(x => x.id === typeId);
+  if (!t) return null;
+  const p = hrPeople().find(x => x.id === empId) || {}, hireY = p.hireDate ? +p.hireDate.slice(0, 4) : 0;
+  let ent = t.days == null || t.days === "" ? Infinity : +t.days;
+  if (t.accrue && hireY === year) ent = Math.round(ent * (13 - +p.hireDate.slice(5, 7)) / 12 * 2) / 2;
+  if (t.accrue && hireY > year) ent = 0;
+  let carry = 0;
+  if (t.carry && !noCarry && year - 1 >= hrFirstYearSrv() && (!hireY || hireY < year)) {
+    const prev = hrBalanceSrv(empId, typeId, year - 1, true);
+    carry = Math.min(+t.carry, Math.max(0, prev.remaining === Infinity ? 0 : prev.remaining));
+  }
+  const adj = +(p.leaveAdj?.[year]?.[typeId]?.days || 0);
+  const reqs = json("kii_hr_leave", []).filter(r => r.staffId === empId && r.type === typeId);
+  const sum = st2 => reqs.filter(r => r.status === st2).reduce((s2, r) => s2 + hrWorkdaysSrv(r.from, r.to, r.half, year, set), 0);
+  const used = sum("Approved"), pending = sum("Pending"), total = ent + carry + adj;
+  return { total, used, pending, remaining: total - used, available: total - used - pending };
+}
+/* every calendar year a request touches must fit that year's allowance */
+function leaveFits(item) {
+  const set = json("kii_hr_settings", {}), t = (set.leaveTypes || []).find(x => x.id === item.type);
+  if (!t || t.notLeave || t.days == null || t.days === "") return true;
+  for (let y = +String(item.from).slice(0, 4); y <= +String(item.to).slice(0, 4); y++) {
+    const b = hrBalanceSrv(item.staffId, item.type, y);
+    if (b && b.available < hrWorkdaysSrv(item.from, item.to, item.half, y, set)) return false;
+  }
+  return true;
+}
+/* signature-stage approvers (admin/finance/CEO) may change only approval fields on
+   a purchase request — never the items, budget or requester data */
+const PR_APPROVAL_FIELDS = new Set(["sigs", "pos", "status", "history", "comments", "activity",
+  "approvedBy", "approvedAt", "updatedAt", "rejectReason", "lastActivity", "ver", "baseVer"]);
+const PR_PO_FIELDS = new Set(["sigs", "status", "history", "comments", "updatedAt"]);
+function prApprovalOnly(st, cur, next) {
+  if (!["admin_manager", "finance_manager", "ceo", "master_admin"].includes(st.role)) return false;
+  const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
+    if (eq(cur[k], next[k])) continue;
+    if (!PR_APPROVAL_FIELDS.has(k)) return false;
+    if (k === "pos") {
+      const a = cur.pos || [], b = next.pos || [];
+      if (a.length !== b.length || a.some((po, i) => po.id !== b[i]?.id)) return false;
+      for (let i = 0; i < a.length; i++)
+        for (const pk of new Set([...Object.keys(a[i]), ...Object.keys(b[i])]))
+          if (!eq(a[i][pk], b[i][pk]) && !PR_PO_FIELDS.has(pk)) return false;
+    }
+  }
+  return true;
+}
 const hrPeople = () => json("kii_hr_people", []);
 const hrIsManager = (st, empId, people = hrPeople()) => !!people.find(p => p.id === empId && p.managerId === st.id);
 const hrJobOfCandidate = cid => { const c = json("kii_hr_candidates", []).find(x => x.id === cid); return c && json("kii_hr_jobs", []).find(j => j.id === c.jobId); };
@@ -162,6 +237,7 @@ const hrOnPanel = (st, c) => (c?.interviews || []).some(i => (i.panel || []).inc
 function hrReadable(st, key, list) {
   if (key === "kii_hr_people") {
     if (hrSeesPay(st)) return list;
+    if (can(st, "manage_hr")) return list.map(p => omit(p, ["pay", "bank"]));
     return list.map(p => p.id === st.id ? p : p.managerId === st.id ? omit(p, HR_PRIVATE)
       : Object.fromEntries(HR_DIRECTORY.filter(f => f in p).map(f => [f, p[f]])));
   }
@@ -171,7 +247,13 @@ function hrReadable(st, key, list) {
     return list.flatMap(r => r.staffId === st.id || hrIsManager(st, r.staffId, people) ? [r]
       : r.status === "Approved" ? [{ id: r.id, staffId: r.staffId, name: r.name, from: r.from, to: r.to, half: r.half, days: r.days, status: r.status, type: "private" }] : []);
   }
-  if (key === "kii_hr_payslips") return hrSeesPay(st) ? list : list.filter(x => x.staffId === st.id && x.status === "Issued");
+  if (key === "kii_hr_payslips") {
+    if (hrSeesPay(st)) return list;
+    /* finance sees a projection (enough to pay salaries) without gross/deduction detail */
+    if (can(st, "view_financials"))
+      return list.map(x => ({ id: x.id, staffId: x.staffId, name: x.name, period: x.period, net: x.net, currency: x.currency, status: x.status, issuedAt: x.issuedAt, paidAt: x.paidAt, paidBy: x.paidBy }));
+    return list.filter(x => x.staffId === st.id && x.status === "Issued");
+  }
   if (key === "kii_hr_jobs") return hrRecruits(st) ? list : list.filter(j => j.status === "Open" || j.hiringManagerId === st.id);
   if (key === "kii_hr_candidates") {
     if (hrRecruits(st)) return list;
@@ -183,10 +265,13 @@ function hrReadable(st, key, list) {
 /* returns the record to store, or null to reject the write */
 function hrWrite(st, key, cur, item) {
   if (key === "kii_hr_people") {
-    if (can(st, "manage_hr")) return item;
+    if (can(st, "manage_payroll")) return item;
+    if (can(st, "manage_hr")) {
+      if (!cur) return omit(item, ["pay", "bank"]);
+      return { ...item, pay: cur.pay, bank: cur.bank };
+    }
     if (!cur) return null;
     const n = { ...cur };
-    if (can(st, "manage_payroll")) { for (const f of ["pay", "bank"]) if (f in item) n[f] = item[f]; return n; }
     const fields = cur.id === st.id ? HR_SELF_FIELDS : cur.managerId === st.id ? HR_MANAGER_FIELDS : [];
     if (!fields.length) return null;
     for (const f of fields) if (f in item) n[f] = item[f];
@@ -195,7 +280,7 @@ function hrWrite(st, key, cur, item) {
   if (key === "kii_hr_leave") {
     if (can(st, "manage_hr")) return item;
     const owner = (cur || item).staffId;
-    if (!cur) return owner === st.id && item.status === "Pending" ? omit(item, ["decidedBy", "decidedById", "decidedAt", "decisionNote"]) : null;
+    if (!cur) return owner === st.id && item.status === "Pending" && leaveFits(item) ? omit(item, ["decidedBy", "decidedById", "decidedAt", "decisionNote"]) : null;
     if (owner !== st.id && hrIsManager(st, owner)) {
       const n = { ...cur }; for (const f of LEAVE_DECISION) if (f in item) n[f] = item[f];
       return ["Pending", "Approved", "Rejected"].includes(n.status) ? n : null;
@@ -207,7 +292,19 @@ function hrWrite(st, key, cur, item) {
     }
     return null;
   }
-  if (key === "kii_hr_payslips") return can(st, "manage_payroll") ? item : null;
+  if (key === "kii_hr_payslips") {
+    if (!can(st, "manage_payroll")) {
+      /* finance may only mark an issued slip paid — nothing else */
+      if (can(st, "manage_financials") && cur && cur.status === "Issued" && item.status === "Paid")
+        return { ...cur, status: "Paid", paidAt: item.paidAt || new Date().toISOString(), paidBy: item.paidBy || st.name };
+      return null;
+    }
+    const flow = { Draft: ["Verified"], Verified: ["Issued", "Draft"], Issued: ["Paid"], Paid: [] };
+    if (!cur) return item.status === "Draft" || !item.status ? item : null;
+    if (item.status === cur.status)
+      return ["Issued", "Paid"].includes(cur.status) ? null : item;
+    return (flow[cur.status] || []).includes(item.status) ? item : null;
+  }
   if (key === "kii_hr_jobs") return hrRecruits(st) ? item : null;
   if (key === "kii_hr_candidates") {
     if (hrRecruits(st)) return item;
@@ -247,7 +344,15 @@ function readable(ctx, key, value) {
   if (ctx.staff) {
     if (key.startsWith("kii_hr_") && key !== "kii_hr_settings") return JSON.stringify(hrReadable(ctx.staff, key, parse() || []));
     if (key === "kii_ams_itasks" && !can(ctx.staff, "manage_tasks"))
-      return JSON.stringify((parse() || []).filter(t => t.byId === ctx.staff.id || t.assignedTo === ctx.staff.name));
+      return JSON.stringify((parse() || []).filter(t => t.byId === ctx.staff.id || t.assignedTo === ctx.staff.name
+        || (t.assignees || []).includes(ctx.staff.name)));
+    /* external relations: partners, agreements and the engagement log are gated data */
+    if (["kii_ams_partners", "kii_ams_agreements", "kii_ams_engagements"].includes(key) &&
+        !can(ctx.staff, "view_ext_relations") && !can(ctx.staff, "manage_ext_relations")) return "[]";
+    /* finance data: budgets are finance-only; staff see their own expense claims */
+    if (key === "kii_ams_budgets" && !can(ctx.staff, "view_financials") && !can(ctx.staff, "manage_financials")) return "[]";
+    if (key === "kii_ams_expenses" && !can(ctx.staff, "view_financials") && !can(ctx.staff, "manage_financials"))
+      return JSON.stringify((parse() || []).filter(x => x.requestedById === ctx.staff.id));
     if (key === "kii_users" || key === "kii_staff") return JSON.stringify((parse() || []).map(strip));
     return value;
   }
@@ -284,6 +389,7 @@ function canSet(ctx, key) {
   if (key === "kii_form_schema") return true; /* shape-validated in applyOps; self-healing catalog */
   if (key === "kii_ams_seeded_v1" || key === "kii_ams_clean_v1") return can(ctx.staff, "manage_staff");
   if (key === "kii_ams_settings" || key === "kii_invite") return can(ctx.staff, "manage_staff");
+  if (key === "kii_ams_announce") return false; /* item-level only — gated in applyItems */
   if (key === "kii_ams_groups") return staffCanWriteData(ctx.staff);
   if (key === "kii_form_custom") return can(ctx.staff, "manage_form");
   if (key === "kii_hr_settings") return can(ctx.staff, "manage_hr");
@@ -342,11 +448,43 @@ function applyItems(ctx, op, rejected) {
         if (cur && allow) { next = { ...cur }; for (const f of allow) if (f in item) next[f] = item[f]; }
       }
       if (key === "kii_users" && !can(st, "manage_staff")) { rejected.push(key + ":" + idOf(item)); continue; }
-      if (key === "kii_ams_prs" && !can(st, "manage_procurement") && cur && cur.requester?.id !== st.id) { rejected.push(key + ":" + idOf(item)); continue; }
+      if (key === "kii_ams_announce" && !(can(st, "manage_staff") || ["admin_manager", "ceo", "technical_manager"].includes(st.role))) {
+        rejected.push(key + ":" + idOf(item)); continue;
+      }
+      if (key === "kii_ams_prs") {
+        /* optimistic concurrency: the client keeps the version it edited in baseVer */
+        if (cur && (item.baseVer ?? item.ver ?? 0) !== (cur.ver ?? 0)) { rejected.push(key + ":" + idOf(item) + ":stale"); continue; }
+        if (!can(st, "manage_procurement") && cur && cur.requester?.id !== st.id && !prApprovalOnly(st, cur, item)) { rejected.push(key + ":" + idOf(item)); continue; }
+      }
+      if (key === "kii_ams_budgets") {
+        if (cur && (item.baseVer ?? item.ver ?? 0) !== (cur.ver ?? 0)) { rejected.push(key + ":" + idOf(item) + ":stale"); continue; }
+        if (!can(st, "manage_financials")) { rejected.push(key + ":" + idOf(item)); continue; }
+      }
+      if (key === "kii_ams_expenses") {
+        if (cur && (item.baseVer ?? item.ver ?? 0) !== (cur.ver ?? 0)) { rejected.push(key + ":" + idOf(item) + ":stale"); continue; }
+        const flow = { Requested: ["Approved", "Rejected", "Cancelled"], Approved: ["Paid", "Rejected"], Paid: [], Rejected: [], Cancelled: [] };
+        if (!can(st, "manage_financials")) {
+          /* staff may raise their own claim, edit it while requested, or cancel it — nothing more */
+          const own = (cur ? cur.requestedById : item.requestedById) === st.id;
+          const ok = !cur ? own && (item.status || "Requested") === "Requested"
+            : own && cur.status === "Requested" && ["Requested", "Cancelled"].includes(item.status);
+          if (!ok) { rejected.push(key + ":" + idOf(item)); continue; }
+        } else {
+          if (!cur && item.status && item.status !== "Requested") { rejected.push(key + ":" + idOf(item)); continue; }
+          if (cur && item.status !== cur.status && !(flow[cur.status] || []).includes(item.status)) { rejected.push(key + ":" + idOf(item)); continue; }
+          if (cur && cur.status === "Paid") { rejected.push(key + ":" + idOf(item)); continue; }
+        }
+        if (!cur) { next.requestedById = st.id; next.requestedBy = st.name; }
+      }
+      if (["kii_ams_partners", "kii_ams_agreements", "kii_ams_engagements"].includes(key)) {
+        if (cur && (item.baseVer ?? item.ver ?? 0) !== (cur.ver ?? 0)) { rejected.push(key + ":" + idOf(item) + ":stale"); continue; }
+        if (!can(st, "manage_ext_relations")) { rejected.push(key + ":" + idOf(item)); continue; }
+      }
       if (key === "kii_ams_itasks") {
+        if (cur && item.baseVer !== undefined && item.baseVer !== (cur.ver ?? 0)) { rejected.push(key + ":" + idOf(item) + ":stale"); continue; }
+        const member = cur && (cur.byId === st.id || cur.assignedTo === st.name || (cur.assignees || []).includes(st.name));
         if (!cur && !can(st, "manage_tasks")) { rejected.push(key + ":" + idOf(item)); continue; }
-        if (cur && !can(st, "manage_tasks") && cur.byId !== st.id &&
-          (cur.assignedTo !== st.name || item.assignedTo !== cur.assignedTo)) {
+        if (cur && !can(st, "manage_tasks") && !(member && item.assignedTo === cur.assignedTo)) {
           rejected.push(key + ":" + idOf(item)); continue;
         }
         next.byId = cur ? cur.byId : st.id;
@@ -391,6 +529,10 @@ function applyItems(ctx, op, rejected) {
       && !(key === "kii_ams_applicants" && !can(st, "edit_applicants") && !can(st, "manage_staff"))
       && !(key === "kii_users" && !can(st, "manage_staff"))
       && !(key === "kii_ams_prs" && !can(st, "manage_procurement") && cur.requester?.id !== st.id)
+      && !(key === "kii_ams_announce" && !(can(st, "manage_staff") || ["admin_manager", "ceo", "technical_manager"].includes(st.role)))
+      && !(key === "kii_ams_budgets" && !can(st, "manage_financials"))
+      && !(key === "kii_ams_expenses" && !can(st, "manage_financials") && !(cur.requestedById === st.id && cur.status === "Requested"))
+      && !(["kii_ams_partners", "kii_ams_agreements", "kii_ams_engagements"].includes(key) && !can(st, "manage_ext_relations"))
       && !(key.startsWith("kii_hr_") && !hrCanRemove(st, key))
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);
@@ -511,6 +653,46 @@ async function api(req, res, url) {
   const ctx = context(req);
 
   if (route === "GET /api/state") return send(res, 200, statePayload(ctx, req));
+
+  if (route === "GET /api/team-calendar") {
+    if (!ctx.staff || ctx.staff.mustChangePassword) return send(res, 403, { error: "Staff sign-in required." });
+    return send(res, 200, teamCalendarFeed(ctx.staff, json, Communications.dayInErbil()));
+  }
+
+  if (route === "POST /api/relations") {
+    const data = await readJson(req);
+    const me = context(req).staff;
+    if (!me?.active || me.mustChangePassword) return send(res, 403, { error: "Sign in with a staff account first." });
+    const workspace = data?.workspace === true;
+    if (workspace && !Relations.manages(me)) return send(res, 403, { error: "PR access required." });
+    const briefs = json("kii_relations", []), key = workspace ? "kii_communications" : "kii_relations";
+    const rows = workspace ? json(key, []) : briefs;
+    if (data?.action === "list") return send(res, 200, workspace ? { rows, briefs } : { rows: Relations.visible(rows, me) });
+    if (data?.action !== "save") return send(res, 400, { error: "Invalid action." });
+    const team = json("kii_staff", []);
+    let result;
+    try {
+      result = workspace ? Communications.update(rows, briefs, me, team.filter(Relations.manages), data, crypto.randomUUID())
+        : Relations.update(rows, me, team, data, crypto.randomUUID());
+    } catch (err) {
+      if (err.status === 400) return send(res, 400, { error: err.message });
+      throw err;
+    }
+    const { record, notify } = result;
+    const summary = workspace ? `${record.kind}: ${record.stage || data.op}` : `${record.status} - request updated`;
+    const date = now(), by = who(ctx);
+    const notices = notify.map(staffId => ({ id: crypto.randomUUID(), staffId, date, read: false,
+      text: `Public Relations: ${summary}`, link: "admin.html?v=relations" + (workspace ? "&tab=" + record.kind : "") + "&id=" + record.id }));
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      store(key, [record, ...rows.filter(r => r.id !== record.id)], by);
+      store("kii_ams_notifs", [...notices, ...json("kii_ams_notifs", [])].slice(0, CAPS.kii_ams_notifs), by);
+      store("kii_ams_audit", [{ date, by: me.name, action: "Public Relations", detail: `${record.id}: ${summary}` },
+        ...json("kii_ams_audit", [])].slice(0, CAPS.kii_ams_audit), by);
+      db.exec("COMMIT");
+    } catch (err) { db.exec("ROLLBACK"); throw err; }
+    return send(res, 200, { id: record.id });
+  }
 
   /* live chat inbox: the signed-in user's threads plus their read cursors */
   /* a page may state which signed-in identity it is ("staff:<id>" / "applicant:<email>"),

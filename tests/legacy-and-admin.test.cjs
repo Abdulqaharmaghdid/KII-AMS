@@ -150,7 +150,12 @@ const clone = object => JSON.parse(JSON.stringify(object));
   check(record.uploads.filter(f => f._key === "transcript_0").length === 2, "AMS indexes all certificates");
   record.stage = "Pitch Deck"; record.stageForced = "Pitch Deck"; record.tasks = [{ id: "one", task: "Included task", status: "Open", due: "2026-10-31", assignedTo: "Applicant" }];
   a.ams.amsSaveApplicants([...records, { id: "old", name: "Excluded old project", appliedDate: "2025-01-01", stage: "Under Evaluation", status: "Active", tasks: [{ id: "old-task", task: "Excluded task", status: "Open", due: "2026-10-31" }] }]);
-  a.eval(read("js/procurement.js") + ";" + read("js/applicant-view.js") + ";" + read("js/reports.js") + ";" + read("js/system.js") + ";" + read("js/hr.js") + ";" + read("js/hr-admin.js") + ";" + read("js/recruitment.js") + ";" + read("js/admin.js") + ";window.adminTest = { inApplicationRange, tabApplication, ROUTES, P };");
+  const scripts = ["procurement", "applicant-view", "reports", "system", "hr", "hr-admin", "recruitment", "communications", "communications-view", "public-relations", "team-calendar", "workspace", "finance", "ext-relations", "admin"];
+  a.eval(scripts.map(name => read(`js/${name}.js`)).join(";\n") + ";window.adminTest = { inApplicationRange, tabApplication, ROUTES, P, hrWorkdays };");
+  check(a.eval("hrWorkdays('2027-01-04','2027-01-04',true,2026)") === 0
+    && a.eval("hrWorkdays('2027-01-04','2027-01-04',true,2027)") === 0.5
+    && a.eval("hrWorkdays('2027-01-04','2027-01-04',true,2028)") === 0,
+    "a half-day leave counts only against the year it falls in");
   check(a.adminTest.inApplicationRange({ appliedDate: "2026-10-31T23:59:59" }, "2026-10-01", "2026-10-31"), "Date filter includes full final day");
   check(!a.document.getElementById("amsContent").textContent.includes("Excluded task"), "Dashboard tasks scoped to selected applications");
   check(a.document.getElementById("amsContent").textContent.includes("Included task"), "Selected applicant task shown");
@@ -161,7 +166,7 @@ const clone = object => JSON.parse(JSON.stringify(object));
   check(content.textContent.includes("Product design") && content.textContent.includes("certificate.pdf") && content.textContent.includes("transcript.png"), "Staff application displays all new fields and files");
   for (const [route, render] of Object.entries(a.adminTest.ROUTES)) {
     if (route === "applicant") continue;
-    render(content);
+    await render(content);
     check(content.textContent.trim().length > 0, `${route} page renders`);
   }
   a.adminTest.P.set("from", "2030-01-01"); a.adminTest.P.set("to", "2030-01-02");

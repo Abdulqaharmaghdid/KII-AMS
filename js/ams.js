@@ -22,10 +22,13 @@ const ALL_PERMS = [
   "view_applicants", "edit_applicants", "manage_tasks", "manage_meetings",
   "evaluate", "manage_documents", "view_financials", "manage_financials",
   "manage_procurement", "make_decisions", "view_reports", "manage_staff", "manage_form",
-  "manage_hr", "manage_payroll", "manage_recruitment",
+  "manage_hr", "manage_payroll", "manage_recruitment", "manage_relations", "approve_relations",
+  "view_ext_relations", "manage_ext_relations",
 ];
 /* HR permissions the Master Admin always holds (like manage_form), even on accounts created before they existed */
 const HR_PERMS = ["manage_hr", "manage_payroll", "manage_recruitment"];
+/* External-Relations permissions the Master Admin always holds (like manage_form/HR_PERMS) */
+const XR_PERMS = ["view_ext_relations", "manage_ext_relations"];
 
 const PERM_LABELS = {
   view_applicants: "View applicants",
@@ -44,6 +47,10 @@ const PERM_LABELS = {
   manage_hr: "HR: employees, leave & policies",
   manage_payroll: "HR: salaries & payroll",
   manage_recruitment: "HR: vacancies & candidates",
+  manage_relations: "Public Relations: manage requests and assignments",
+  approve_relations: "Public Relations: sign off publications (requires PR management)",
+  view_ext_relations: "External Relations: view partners & agreements",
+  manage_ext_relations: "External Relations: manage partners, agreements & log",
 };
 
 const ROLES = {
@@ -52,12 +59,13 @@ const ROLES = {
     label: "Application & Administration Manager",
     perms: ["view_applicants", "edit_applicants", "manage_tasks", "manage_meetings",
       "evaluate", "manage_documents", "view_financials", "manage_financials",
-      "manage_procurement", "view_reports", "manage_staff"],
+      "manage_procurement", "view_reports", "manage_staff",
+      "view_ext_relations", "manage_ext_relations"],
   },
   ceo: {
     label: "CEO",
     perms: ["view_applicants", "view_financials", "view_reports", "make_decisions",
-      "manage_meetings", "manage_tasks"],
+      "manage_meetings", "manage_tasks", "view_ext_relations"],
   },
   technical_manager: {
     label: "Technical Manager",
@@ -84,10 +92,16 @@ const ROLES = {
     label: "Finance Manager",
     perms: ["view_applicants", "view_financials", "manage_financials", "view_reports"],
   },
+  external_relations_manager: {
+    label: "External Relations Manager",
+    perms: ["view_ext_relations", "manage_ext_relations", "manage_meetings", "view_reports"],
+  },
   evaluator: {
     label: "Evaluator / Expert",
     perms: ["view_applicants", "evaluate"],
   },
+  pr_officer: { label: "Public Relations Officer", perms: ["manage_relations"] },
+  pr_manager: { label: "Public Relations Manager", perms: ["manage_relations", "approve_relations"] },
   hr_manager: {
     label: "HR Manager",
     perms: ["manage_hr", "manage_payroll", "manage_recruitment", "view_reports"],
@@ -298,7 +312,7 @@ function amsRequireStaff() {
   return s;
 }
 function amsCan(staff, perm) {
-  return !!(staff && staff.active && ((staff.perms || []).includes(perm) || (staff.role === "master_admin" && (perm === "manage_form" || HR_PERMS.includes(perm)))));
+  return !!(staff && staff.active && ((staff.perms || []).includes(perm) || (staff.role === "master_admin" && (perm === "manage_form" || perm === "manage_relations" || HR_PERMS.includes(perm) || XR_PERMS.includes(perm)))));
 }
 
 /* ---------- applicants store ---------- */
@@ -534,6 +548,7 @@ function amsUnreadCount(staffId) { return amsNotifsFor(staffId).filter(n => !n.r
 function amsIsOOO(name) {
   const s = amsGetStaff().find(x => x.name === name || x.email === name);
   if (!s || !s.ooo) return null;
+  if (s.oooUntil && s.oooUntil <= KII.today()) { amsUpdateStaff(s.id, { ooo: false, oooUntil: "" }); return null; }
   return s.oooUntil ? "on leave until " + amsFmtDate(s.oooUntil) : "out of office";
 }
 /* @mention support — "@Full Name" or "@Firstname" anywhere in free text pings that staff member */
@@ -641,6 +656,8 @@ function amsGetPrs() { try { return JSON.parse(localStorage.getItem(AMS.PR_KEY))
 function amsGetPr(id) { return amsGetPrs().find(p => p.id === id) || null; }
 function amsSavePr(pr) {
   const l = amsGetPrs(), i = l.findIndex(p => p.id === pr.id);
+  pr.baseVer = pr.ver || 0; // the version this edit was based on — the server rejects stale bases
+  pr.ver = (pr.ver || 0) + 1;
   pr.updatedAt = new Date().toISOString();
   if (i >= 0) l[i] = pr; else l.unshift(pr);
   localStorage.setItem(AMS.PR_KEY, JSON.stringify(l));
@@ -654,7 +671,7 @@ function amsSaveInternalTasks(l) { localStorage.setItem(AMS.ITASK_KEY, JSON.stri
 function amsUpdateInternalTask(id, patch) {
   const l = amsGetInternalTasks();
   const i = l.findIndex(t => t.id === id);
-  if (i >= 0) { l[i] = { ...l[i], ...patch }; amsSaveInternalTasks(l); }
+  if (i >= 0) { l[i] = { ...l[i], ...patch, baseVer: l[i].ver || 0, ver: (l[i].ver || 0) + 1 }; amsSaveInternalTasks(l); }
   return l[i] || null;
 }
 

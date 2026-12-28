@@ -190,6 +190,10 @@ function viewTeam(el) {
     amsSaveRole(roleId, { label: def.label, perms });
     amsAudit(staff.name, cb.checked ? "Role permission granted" : "Role permission revoked",
       `${def.label}: ${PERM_LABELS[perm]}`);
+    /* propagate the delta to staff on this role — individually-set other perms are kept */
+    const affected = amsGetStaff().filter(s => s.role === roleId && (s.perms || []).includes(perm) !== cb.checked);
+    if (affected.length && confirm(`${cb.checked ? "Grant" : "Revoke"} “${PERM_LABELS[perm]}” for the ${affected.length} staff member(s) on the ${def.label} role?`))
+      affected.forEach(s => { const p = new Set(s.perms || []); cb.checked ? p.add(perm) : p.delete(perm); amsUpdateStaff(s.id, { perms: [...p] }); });
     nav("?v=team");
   }));
   $$ams("[data-roledel]", el).forEach(b => b.addEventListener("click", () => {

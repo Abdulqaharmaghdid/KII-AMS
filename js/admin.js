@@ -6,6 +6,7 @@ const staff = amsRequireStaff();
 /* ---------- icons (stroke style like mockup) ---------- */
 const I = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
 const IC = {
+  megaphone: I('<path d="M3 9h5l13-5v16L8 15H3zM8 9v6m-3 0 2 6h4l-2-6"/>'),
   dash: I('<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>'),
   users: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.8.4 5.5 2 5.5 5.4"/>'),
   meet: I('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
@@ -34,24 +35,35 @@ const IC = {
   plus: I('<path d="M12 5v14M5 12h14"/>'),
   form: I('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
   idcard: I('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2.2"/><path d="M5.5 16c.6-1.6 2-2.4 3.5-2.4s2.9.8 3.5 2.4M15 10h3.5M15 13.5h3.5"/>'),
+  bell: I('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>'),
+  org: I('<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 21v-4h6v4M8 7h.01M12 7h.01M16 7h.01M8 11h.01M12 11h.01M16 11h.01"/>'),
   brief: I('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>'),
   dots: I('<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>'),
+  globe: I('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18"/>'),
 };
 
 /* ---------- nav ---------- */
+/* `sec` opens a sidebar group header on the first visible item of that group */
 const NAV = [
-  { v: "dashboard", label: "Dashboard", icon: "dash", perm: null },
-  { v: "applicants", label: "Applicants", icon: "users", perm: "view_applicants" },
-  { v: "meetings", label: "Meetings", icon: "meet", perm: "manage_meetings" },
+  { v: "dashboard", label: "Dashboard", icon: "dash", perm: null, sec: "My Workspace" },
+  { v: "calendar", label: "Team Calendar", icon: "cal", perm: null },
+  { v: "approvals", label: "My Approvals", icon: "shield", perm: null },
   { v: "tasks", label: "Tasks", icon: "task", perm: null },
   { v: "chat", label: "Chat", icon: "chat", perm: null },
+  { v: "myhr", label: "My HR", icon: "idcard", perm: null },
+  { v: "announcements", label: "Announcements", icon: "bell", perm: null, sec: "Organization" },
+  { v: "people", label: "People", icon: "org", perm: null },
+  { v: "applicants", label: "Applicants", icon: "users", perm: "view_applicants", sec: "Departments" },
+  { v: "meetings", label: "Meetings", icon: "meet", perm: "manage_meetings" },
   { v: "evaluations", label: "Evaluations", icon: "eval", perm: "evaluate" },
   { v: "procurement", label: "Procurement", icon: "cart", perm: null },
-  { v: "myhr", label: "My HR", icon: "idcard", perm: null },
+  { v: "finance", label: "Finance", icon: "money", perm: "view_financials" },
+  { v: "relations", label: "Public Relations", icon: "megaphone", perm: null },
+  { v: "extrel", label: "External Relations", icon: "globe", perm: "view_ext_relations" },
   { v: "hr", label: "People & Culture", icon: "brief", perm: ["manage_hr", "manage_payroll", "manage_recruitment"] },
   { v: "reports", label: "Reports", icon: "report", perm: "view_reports" },
   { v: "documents", label: "Documents", icon: "folder", perm: "view_applicants" },
-  { v: "team", label: "Team & Roles", icon: "team", perm: "manage_staff" },
+  { v: "team", label: "People & Access", icon: "team", perm: "manage_staff", sec: "Administration" },
   { v: "formbuilder", label: "Form Builder", icon: "form", perm: "manage_form" },
   { v: "settings", label: "Settings", icon: "gear", perm: null },
 ];
@@ -189,12 +201,43 @@ function readRoute() {
   tab = P.get("tab") || "overview";
 }
 
-/* build nav */
+/* build nav — collapsible section groups; which groups are closed persists in this browser */
 const navEl = $ams("#amsNav");
-navEl.innerHTML = NAV.filter(n => !n.perm || [].concat(n.perm).some(p => can(p)))
-  .map(n => `<a href="?v=${n.v}" data-v="${n.v}">${IC[n.icon]}${n.label}${n.v === "chat" ? ' <span id="chatNavBadge" class="nav-badge hidden"></span>' : ""}</a>`).join("");
-$$ams("#amsNav a").forEach(a => a.classList.toggle("active",
-  a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
+const NAV_COLLAPSE_KEY = "kii_nav_collapsed";
+const navCollapsed = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_COLLAPSE_KEY) || "[]")); } catch { return new Set(); } };
+const NAV_SEC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>';
+{ const visible = NAV.filter(n => !n.perm || [].concat(n.perm).some(p => can(p)));
+  const closed = navCollapsed();
+  let html = "", open = false;
+  for (const n of visible) {
+    if (n.sec) { /* a named section starts on this item; following items belong to it */
+      if (open) html += "</div>";
+      html += `<div class="nav-grp${closed.has(n.sec) ? " closed" : ""}" data-sec="${escA(n.sec)}">`
+        + `<button type="button" class="nav-sec" data-sech="${escA(n.sec)}">${NAV_SEC_SVG}${escA(n.sec)}</button>`;
+      open = true;
+    }
+    html += `<a href="?v=${n.v}" data-v="${n.v}">${IC[n.icon]}${n.label}${n.v === "chat" ? ' <span id="chatNavBadge" class="nav-badge hidden"></span>' : ""}</a>`;
+  }
+  navEl.innerHTML = html + (open ? "</div>" : ""); }
+navEl.addEventListener("click", e => {
+  const h = e.target.closest("[data-sech]");
+  if (!h) return;
+  const set = navCollapsed();
+  h.parentElement.classList.toggle("closed") ? set.add(h.dataset.sech) : set.delete(h.dataset.sech);
+  localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify([...set]));
+});
+/* mark the current link active and make sure its section is expanded */
+function navMarkActive() {
+  $$ams("#amsNav a").forEach(a => a.classList.toggle("active",
+    a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
+  const grp = $ams("#amsNav a.active")?.closest(".nav-grp");
+  if (grp && grp.classList.contains("closed")) {
+    grp.classList.remove("closed");
+    const set = navCollapsed(); set.delete(grp.dataset.sec);
+    localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify([...set]));
+  }
+}
+navMarkActive();
 
 /* user chip + dropdown */
 const initials = staff.name.split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase();
@@ -236,9 +279,18 @@ function runGlobalSearch(q) {
       h: t.internal ? "?v=tasks" : `?v=applicant&id=${encodeURIComponent(t.appId)}&tab=tasks` })));
   const docHits = take(apps.flatMap(a => (a.documents || []).map(d => ({ ...d, app: a }))).filter(d => hit(d.name + " " + d.file))
     .map(d => ({ t: d.name, s: `${d.app.name} · ${amsFmtDate(d.date)}`, h: `?v=applicant&id=${encodeURIComponent(d.app.id)}&tab=documents` })));
+  const peopleHits = take(wsPeople().filter(x => hit(x.s.name + " " + wsTitle(x) + " " + wsDept(x) + " " + x.s.email))
+    .map(x => ({ t: x.s.name, s: [wsTitle(x), wsDept(x)].filter(Boolean).join(" · "), h: "?v=people&q=" + encodeURIComponent(q) })));
+  const prHits = take(amsGetPrs().filter(p => prCanSee(p) && hit(p.no + " " + (p.title || "") + " " + (p.requester?.name || "")))
+    .map(p => ({ t: `${p.no} — ${p.title || "Purchase request"}`, s: (p.requester?.name || "") + " · " + (PRX.STATUS[p.status]?.[0] || p.status), h: `?v=pr&id=${encodeURIComponent(p.id)}` })));
+  const jobHits = hrRecruits() ? take(hrGet(HRK.JOBS).filter(j => j.status === "Open" && hit(j.title + " " + (j.department || "")))
+    .map(j => ({ t: j.title, s: `Vacancy · ${j.department || ""} · closes ${amsFmtDate(j.closing)}`, h: `?v=hr&tab=jobs` }))) : [];
+  const annHits = take(wsAnnGet().filter(a => hit(a.title + " " + a.body))
+    .map(a => ({ t: a.title, s: `Announcement · ${amsFmtDate(a.date)}`, h: "?v=announcements" })));
   const group = (label, rows) => rows.length ? `<div class="gs-group">${label}</div>` + rows.map(r =>
     `<a class="gs-row" href="${escA(r.h)}"><b>${escA(r.t)}</b><span>${escA(r.s)}</span></a>`).join("") : "";
-  gDrop.innerHTML = group("Applicants", appHits) + group("Meetings", meetHits) + group("Tasks", taskHits) + group("Documents", docHits)
+  gDrop.innerHTML = group("People", peopleHits) + group("Applicants", appHits) + group("Meetings", meetHits)
+    + group("Tasks", taskHits) + group("Documents", docHits) + group("Procurement", prHits) + group("Vacancies", jobHits) + group("Announcements", annHits)
     + `<a class="gs-row gs-all" href="?v=applicants&q=${encodeURIComponent(q)}">See all matching applicants →</a>`;
   gDrop.classList.remove("hidden");
 }
@@ -293,7 +345,12 @@ $ams("#bellBtn").addEventListener("click", (e) => {
   e.stopPropagation();
   const d = $ams("#notifDrop");
   d.classList.toggle("hidden");
-  if (!d.classList.contains("hidden")) renderNotifDrop();
+  if (!d.classList.contains("hidden")) {
+    renderNotifDrop();
+    /* on narrow screens the drop is position:fixed — pin it just under the top bar */
+    if (window.innerWidth <= 520)
+      d.style.top = (document.querySelector(".ams-top").getBoundingClientRect().bottom + 6) + "px";
+  }
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".notif-wrap")) $ams("#notifDrop")?.classList.add("hidden");
@@ -309,7 +366,8 @@ function runDailyReminders() {
   const key = "kii_ams_digest_" + staff.id;
   if (localStorage.getItem(key) === today) return;
   localStorage.setItem(key, today);
-  const myTasks = allTasks().filter(t => t.assignedTo === staff.name && t.status !== "Completed");
+  const mine = t => (t.assignees || [t.assignedTo]).includes(staff.name);
+  const myTasks = allTasks().filter(t => mine(t) && t.status !== "Completed");
   const overdueT = myTasks.filter(t => daysUntil(t.due) < 0);
   const myMeets = amsGetApplicants().flatMap(a => (a.meetings || []).map(m => ({ ...m, appName: a.name, appId: a.id })))
     .filter(m => m.date === today && m.status === "Scheduled" && (m.attendees || []).some(n => String(n).toLowerCase() === staff.name.toLowerCase() || String(n).toLowerCase() === String(staff.email).toLowerCase()));
@@ -365,7 +423,8 @@ function chipStatus(s) {
   const map = { "Open": "chip-open", "In Progress": "chip-prog", "Completed": "chip-done",
     "Done": "chip-done", "Active": "chip-active", "Inactive": "chip-inactive",
     "Pending": "chip-pending", "Approved": "chip-approved", "Rejected": "chip-rejected",
-    "Overdue": "chip-overdue", "Scheduled": "chip-open", "On Hold": "chip-pending" };
+    "Overdue": "chip-overdue", "Scheduled": "chip-open", "On Hold": "chip-pending",
+    "Requested": "chip-pending", "Paid": "chip-done", "Cancelled": "chip-inactive" };
   return `<span class="chip ${map[s] || "chip-stage"}">${escA(s)}</span>`;
 }
 function chipPriority(p) {
@@ -485,6 +544,7 @@ function geoMap(apps) {
   </div>`;
 }
 function viewDashboard(el) {
+  const myDay = wsMyDay(); // personal strip: my meetings, due tasks, announcements
   const settings = amsGetSettings();
   const inactDays = settings.inactiveDays;
   const from = P.get("from") || "", to = P.get("to") || "";
@@ -584,6 +644,7 @@ function viewDashboard(el) {
     .forEach(e => alerts.push({ sev: "high", text: `Expert evaluation overdue – ${escA(a.name)}`, act: "Overdue" })));
 
   el.innerHTML = `
+    ${myDay}
     <div class="page-head-row">
       <div><div class="page-title">Management Dashboard</div>
       <div class="page-sub">Review applications, project delivery and the work that needs your attention.</div></div>
@@ -1027,6 +1088,9 @@ function viewMeetings(el) {
       attendees, agenda: f.agenda.value.split("\n").map(x => x.trim()).filter(Boolean),
       attachments: files, status: "Scheduled", by: staff.name, created: new Date().toISOString(),
     };
+    /* warn about scheduling conflicts — leave, out-of-office and overlapping meetings */
+    const conflicts = wsConflicts(attendees, m.date, m.timeStart, m.timeEnd);
+    if (conflicts.length && !confirm("Scheduling conflicts:\n• " + conflicts.join("\n• ") + "\n\nSchedule anyway?")) return;
     if (scope === "applicant") {
       const a = apps.find(x => x.id === appId);
       if (!a) return alert("Pick an applicant.");
@@ -1156,12 +1220,13 @@ function viewMeetings(el) {
 function viewTasks(el) {
   const fAssignee = P.get("who") || "";
   const manage = can("manage_tasks");
-  const tasks = amsGetInternalTasks().filter(t => manage || t.byId === staff.id || t.assignedTo === staff.name);
+  const tasks = amsGetInternalTasks().filter(t => manage || t.byId === staff.id || (t.assignees || [t.assignedTo]).includes(staff.name));
   const members = amsGetStaff().filter(s => s.active).map(s => s.name);
   const lanes = [["Open", "To do", "open"], ["In Progress", "In progress", "prog"], ["Completed", "Completed", "done"]];
-  const visible = tasks.filter(t => !fAssignee || t.assignedTo === fAssignee);
+  const isAssignee = t => (t.assignees || [t.assignedTo]).includes(staff.name);
+  const visible = tasks.filter(t => !fAssignee || (t.assignees || [t.assignedTo]).includes(fAssignee));
   const done = visible.filter(t => t.status === "Completed").length;
-  const editable = t => t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks");
+  const editable = t => isAssignee(t) || t.byId === staff.id || can("manage_tasks");
   const canAssign = t => t.byId === staff.id || can("manage_tasks");
   const options = (names, value) => names.map(n => `<option ${n === value ? "selected" : ""}>${escA(n)}</option>`).join("");
   const card = t => { const people = (t.assignees && t.assignees.length ? t.assignees : [t.assignedTo]).filter(Boolean);
@@ -1187,7 +1252,7 @@ function viewTasks(el) {
           ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>` : ""}
         ${(t.updates || []).map(u => `<div class="sub2 tr-view"><b>${escA(u.by)}</b> · ${amsFmtDate(u.date)}${u.note ? ` — ${escA(u.note)}` : ""}
           ${(u.files || []).map(f => f.fileId ? `<a href="#" class="view-upload" data-fid="${escA(f.fileId)}" data-name="${escA(f.name)}">${escA(f.name)}</a>` : escA(f.name)).join(" · ")}</div>`).join("")}
-        ${(t.assignedTo === staff.name || t.byId === staff.id || can("manage_tasks")) ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+        ${editable(t) ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
           <button class="abtn ghost sm" data-idelay="${escA(t.id)}">Edit / reschedule</button>
           <input type="text" placeholder="Note / update…" data-inote="${escA(t.id)}" style="flex:1;min-width:160px;padding:6px 10px;border:1px solid #d6dee6;border-radius:8px">
           <input type="file" multiple data-ifile="${escA(t.id)}" style="font-size:.8rem">
@@ -1326,7 +1391,7 @@ function viewTasks(el) {
       doneAt: initialStatus === "Completed" ? new Date().toISOString() : null,
       appId: f.appId.value || "", appName: app ? app.name : "— Internal —",
       links: f.links.value.split("\n").map(s => s.trim()).filter(Boolean),
-      attachments, updates: [], created: new Date().toISOString(),
+      attachments, updates: [], created: new Date().toISOString(), baseVer: 0, ver: 1,
     });
     amsSaveInternalTasks(list);
     const staffL = amsGetStaff();
@@ -1611,16 +1676,19 @@ function viewEvaluations(el) {
 /* ---------- router ---------- */
 const content = $ams("#amsContent");
 const ROUTES = {
+  calendar: viewTeamCalendar, approvals: viewApprovals, people: viewDirectory, announcements: viewAnnouncements,
   dashboard: viewDashboard, applicants: viewApplicants, applicant: viewApplicant,
   meetings: viewMeetings, tasks: viewTasks, chat: viewChat, evaluations: viewEvaluations,
   procurement: viewProcurement, pr: viewPr, reports: viewReports, documents: viewDocuments,
   team: viewTeam, settings: viewSettings, formbuilder: viewFormBuilder,
-  reportdoc: viewReportDoc, myhr: viewMyHR, hr: viewHR,
+  reportdoc: viewReportDoc, myhr: viewMyHR, hr: viewHR, relations: viewRelations,
+  finance: viewFinance, extrel: viewExtRel,
 };
 const VIEW_PERM = {
   applicants: "view_applicants", applicant: "view_applicants", meetings: "manage_meetings",
   evaluations: "evaluate",
   reports: "view_reports", documents: "view_applicants", team: "manage_staff", formbuilder: "manage_form", reportdoc: "view_reports",
+  finance: "view_financials", extrel: "view_ext_relations",
 };
 
 /* safe row/button navigation (no inline JS with user-derived ids) */
@@ -1656,8 +1724,7 @@ function route() {
      a real change of view or record still starts at the top */
   const prevY = window.scrollY || 0, prevView = view, prevId = applicantId;
   readRoute();
-  $$ams("#amsNav a").forEach(a => a.classList.toggle("active",
-    a.dataset.v === view || (view === "applicant" && a.dataset.v === "applicants") || (view === "pr" && a.dataset.v === "procurement")));
+  navMarkActive();
   content.style.opacity = "0";
   const needed = VIEW_PERM[view];
   if (staff.mustChangePassword && view !== "settings") {

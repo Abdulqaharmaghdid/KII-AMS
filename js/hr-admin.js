@@ -11,7 +11,7 @@ function viewHR(el) {
     return;
   }
   const tabs = [["dashboard", "Dashboard"]];
-  if (hrSeesPay()) tabs.push(["employees", "Employees"]);
+  if (hrIsHR() || hrSeesPay()) tabs.push(["employees", "Employees"]);
   if (hrIsHR()) tabs.push(["leave", "Leave"]);
   if (can("manage_payroll")) tabs.push(["payroll", "Payroll"]);
   if (hrRecruits()) tabs.push(["jobs", "Vacancies"], ["pipeline", "Candidates"]);
@@ -357,16 +357,18 @@ function hrPayroll(body) {
   const emps = hrEmployees().filter(e => e.status !== "Left"), withPay = emps.filter(e => +e.pay?.base > 0);
   const slips = hrGet(HRK.SLIPS).filter(s => s.period === period);
   const drafts = slips.filter(s => s.status === "Draft"), issued = slips.filter(s => s.status === "Issued");
+  const verified = slips.filter(s => s.status === "Verified");
   const set = hrSettings().payroll;
   body.innerHTML = `
     <div class="ams-card">
       <div class="page-head-row"><div><h3 style="margin:0">Payroll — ${escA(hrMonthName(period))}</h3>
-        <div class="sub2">${withPay.length} employee(s) with a salary · ${drafts.length} draft · ${issued.length} issued · social security ${set.ssEmployee}% employee / ${set.ssEmployer}% employer · tax ${set.taxRate}%</div></div>
+        <div class="sub2">${withPay.length} employee(s) with a salary · ${drafts.length} draft · ${verified.length} verified · ${issued.length} issued · social security ${set.ssEmployee}% employee / ${set.ssEmployer}% employer · tax ${set.taxRate}%</div></div>
         <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
           <div class="fb"><label class="sub2">Pay period</label><input type="month" id="pp" value="${escA(period)}"></div>
           <button class="abtn ghost sm" id="genBtn">${IC.task} ${drafts.length ? "Refresh drafts" : "Generate drafts"}</button>
-          <button class="abtn sm" id="issueBtn" ${drafts.length ? "" : "disabled"}>Issue ${drafts.length || ""} payslip(s)</button>
-          <button class="abtn ghost sm" id="bankCsv" ${slips.length ? "" : "disabled"}>${IC.report} Bank transfer file</button></div></div>
+          <button class="abtn ghost sm" id="verifyBtn" ${drafts.length ? "" : "disabled"}>${IC.shield} Verify ${drafts.length || ""}</button>
+          <button class="abtn sm" id="issueBtn" ${verified.length ? "" : "disabled"}>Issue ${verified.length || ""} payslip(s)</button>
+          <button class="abtn ghost sm" id="bankCsv" ${issued.length + slips.filter(s => s.status === "Paid").length ? "" : "disabled"}>${IC.report} Bank transfer file</button></div></div>
       ${emps.length - withPay.length ? `<div class="hr-note" style="margin-top:10px">${emps.length - withPay.length} employee(s) have no salary set and are skipped: ${escA(emps.filter(e => !(+e.pay?.base > 0)).map(e => e.name).slice(0, 6).join(", "))}${emps.length - withPay.length > 6 ? "…" : ""}. Set pay in their profile.</div>` : ""}
       <table class="tbl" style="margin-top:12px"><thead><tr><th>Employee</th><th>Basic</th><th>Allowances</th><th>Overtime h</th><th>Bonus</th><th>Other deduction</th><th>Gross</th><th>Deductions</th><th>Net</th><th>Status</th><th></th></tr></thead><tbody>
       ${slips.sort((a, b) => a.name.localeCompare(b.name)).map(s => { const d = s.status === "Draft";
@@ -377,15 +379,15 @@ function hrPayroll(body) {
           <td>${d ? `<input type="number" min="0" step="0.01" class="ps-in" data-f="otherDeduction" value="${s.otherDeduction || ""}" style="width:90px">` : s.otherDeduction ? hrMoney(s.otherDeduction, s.currency) : "—"}</td>
           <td>${hrMoney(s.gross, s.currency)}</td><td>${hrMoney(s.totalDeductions, s.currency)}${s.unpaidDays ? `<div class="sub2">incl. ${s.unpaidDays} unpaid day(s)</div>` : ""}</td>
           <td><b class="money-green">${hrMoney(s.net, s.currency)}</b></td><td>${hrChip(s.status)}</td>
-          <td style="white-space:nowrap"><button class="abtn ghost sm" data-psview="${escA(s.id)}">View</button>${d ? ` <button class="abtn ghost sm" data-psdel="${escA(s.id)}" title="Remove draft">×</button>` : ""}</td></tr>`; }).join("")
+          <td style="white-space:nowrap"><button class="abtn ghost sm" data-psview="${escA(s.id)}">View</button>${d ? ` <button class="abtn ghost sm" data-psdel="${escA(s.id)}" title="Remove draft">×</button>` : ""}${s.status === "Verified" ? ` <button class="abtn ghost sm" data-psunv="${escA(s.id)}" title="Return to draft for correction">↩</button>` : ""}${s.status === "Issued" ? ` <button class="abtn ghost sm" data-pspaid="${escA(s.id)}" title="Mark as paid">✓ Paid</button>` : ""}</td></tr>`; }).join("")
         || `<tr><td colspan="11"><div class="empty-state">No payslips for this period yet. Click “Generate drafts” to calculate them from each employee's salary, allowances, approved unpaid leave and the payroll policy.</div></td></tr>`}
       </tbody></table></div>
     <div class="ams-card"><h3>Totals</h3>${hrPayTotals(slips)}</div>
     <div class="ams-card"><h3>How payroll works</h3><ol class="md-list">
-      <li><b>Generate drafts</b> — salary + allowances, minus social security (${set.ssEmployee}% of basic), income tax (${set.taxRate}%), recurring deductions and approved <i>unpaid</i> leave (basic ÷ ${set.workDaysMonth} working days × days).</li>
-      <li><b>Adjust</b> overtime hours (paid at ${set.overtimeRate}× the hourly rate), bonuses or one-off deductions — totals recalculate instantly.</li>
+      <li><b>Draft</b> — generated from salary + allowances, minus social security (${set.ssEmployee}% of basic), income tax (${set.taxRate}%), recurring deductions and approved <i>unpaid</i> leave (basic ÷ ${set.workDaysMonth} working days × days). Adjust overtime (at ${set.overtimeRate}×), bonuses or one-off deductions — totals recalculate instantly.</li>
+      <li><b>Verify</b> — confirms the figures have been checked. Drafts can still be returned for correction; issuing requires verification first.</li>
       <li><b>Issue</b> — payslips lock and each employee is notified and can view or print theirs under My HR › Pay.</li>
-      <li><b>Bank transfer file</b> — CSV of net pay per employee and account for your bank upload.</li></ol></div>`;
+      <li><b>Paid</b> — mark issued payslips as paid after the transfer. The <b>bank transfer file</b> exports only issued/paid slips using the banking snapshot taken at issue time.</li></ol></div>`;
   $ams("#pp", body).addEventListener("change", e => nav("?v=hr&tab=payroll&pp=" + e.target.value));
   $ams("#genBtn", body).addEventListener("click", () => {
     let n = 0;
@@ -404,21 +406,46 @@ function hrPayroll(body) {
     hrUpsert(HRK.SLIPS, { ...s, ...hrCalcSlip(e, period, extra), createdAt: s.createdAt, by: s.by });
     route();
   }));
-  $ams("#issueBtn", body).addEventListener("click", () => {
+  $ams("#verifyBtn", body).addEventListener("click", () => {
     const list = hrGet(HRK.SLIPS).filter(s => s.period === period && s.status === "Draft");
-    if (!list.length || !confirm(`Issue ${list.length} payslip(s) for ${hrMonthName(period)}? They lock and employees are notified.`)) return;
+    if (!list.length || !confirm(`Mark ${list.length} draft payslip(s) for ${hrMonthName(period)} as verified?`)) return;
     const now = new Date().toISOString();
-    list.forEach(s => { hrUpsert(HRK.SLIPS, { ...s, status: "Issued", issuedAt: now, issuedBy: staff.name });
+    list.forEach(s => hrUpsert(HRK.SLIPS, { ...s, status: "Verified", verifiedAt: now, verifiedBy: staff.name }));
+    amsAudit(staff.name, "Payroll verified", `${hrMonthName(period)}: ${list.length} payslip(s)`);
+    route();
+  });
+  $ams("#issueBtn", body).addEventListener("click", () => {
+    const list = hrGet(HRK.SLIPS).filter(s => s.period === period && s.status === "Verified");
+    if (!list.length || !confirm(`Issue ${list.length} verified payslip(s) for ${hrMonthName(period)}? They lock and employees are notified.`)) return;
+    const now = new Date().toISOString();
+    list.forEach(s => { const e = hrEmp(s.staffId);
+      hrUpsert(HRK.SLIPS, { ...s, status: "Issued", issuedAt: now, issuedBy: staff.name,
+        bank: { name: e?.bank?.name || "", account: e?.bank?.account || "" } });
       if (amsGetStaff().some(x => x.id === s.staffId)) amsNotify(s.staffId, `Your payslip for ${hrMonthName(period)} is ready`, "admin.html?v=myhr&tab=pay"); });
     amsAudit(staff.name, "Payroll issued", `${hrMonthName(period)}: ${list.length} payslip(s)`);
     route();
   });
   $ams("#bankCsv", body).addEventListener("click", () => downloadCsv(`kii-payroll-${period}.csv`, [["Employee", "Employee no.", "Bank", "Account", "Net pay", "Currency", "Status"],
-    ...slips.map(s => { const e = hrEmp(s.staffId) || {}; return [s.name, s.employeeNo, e.bank?.name || "", e.bank?.account || "", s.net, s.currency, s.status]; })]));
+    ...slips.filter(s => s.status === "Issued" || s.status === "Paid")
+      .map(s => [s.name, s.employeeNo, s.bank?.name || "", s.bank?.account || "", s.net, s.currency, s.status])]));
   $$ams("[data-psview]", body).forEach(b => b.addEventListener("click", () => hrPrintSlip(slips.find(s => s.id === b.dataset.psview))));
   $$ams("[data-psdel]", body).forEach(b => b.addEventListener("click", () => {
     if (!confirm("Remove this draft payslip?")) return;
     hrSave(HRK.SLIPS, hrGet(HRK.SLIPS).filter(s => s.id !== b.dataset.psdel)); route();
+  }));
+  $$ams("[data-psunv]", body).forEach(b => b.addEventListener("click", () => {
+    const s = hrGet(HRK.SLIPS).find(x => x.id === b.dataset.psunv);
+    if (!s || s.status !== "Verified" || !confirm(`Return ${s.name}'s payslip to draft for correction?`)) return;
+    hrUpsert(HRK.SLIPS, { ...s, status: "Draft", verifiedAt: undefined, verifiedBy: undefined });
+    amsAudit(staff.name, "Payslip returned to draft", `${hrMonthName(period)}: ${s.name}`);
+    route();
+  }));
+  $$ams("[data-pspaid]", body).forEach(b => b.addEventListener("click", () => {
+    const s = hrGet(HRK.SLIPS).find(x => x.id === b.dataset.pspaid);
+    if (!s || s.status !== "Issued" || !confirm(`Mark ${s.name}'s payslip (${hrMoney(s.net, s.currency)}) as paid?`)) return;
+    hrUpsert(HRK.SLIPS, { ...s, status: "Paid", paidAt: new Date().toISOString(), paidBy: staff.name });
+    amsAudit(staff.name, "Payslip marked paid", `${hrMonthName(period)}: ${s.name}`);
+    route();
   }));
 }
 

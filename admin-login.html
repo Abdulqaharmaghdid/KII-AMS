@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta http-equiv="Permissions-Policy" content="camera=(self), microphone=(), geolocation=(), payment=(), usb=()">
-<title>Staff Sign In — KII AMS</title>
+<title>Staff Sign In — KII Workspace</title>
 <link rel="icon" type="image/png" href="asset/kii_logocl.png">
-<link rel="stylesheet" href="css/style.css?v=srv-68">
+<link rel="stylesheet" href="css/style.css?v=srv-76">
 <style>
   body { background: linear-gradient(135deg, #0c3527, #1e6a4d); min-height: 100vh; }
   .staff-card .badge-role { background:#dcf5e8; color:#15803d; }
@@ -28,7 +28,7 @@
   <div class="card staff-card">
     <div class="staff-logo">
       <img src="asset/kii_logocl.png" alt="KII" class="staff-logo-img">
-      <b>Application Management System</b>
+      <b>KII Workspace</b>
       <small>Administration &amp; Evaluation Team — Staff Sign In</small>
     </div>
 
@@ -43,15 +43,15 @@
         <label>Password</label>
         <input type="password" id="staffPassword" required>
       </div>
-      <button type="submit" class="btn btn-block">Sign In to AMS</button>
+      <button type="submit" class="btn btn-block">Sign In to KII Workspace</button>
       <p class="text-center muted mt-2"><a href="index.html">← Back to applicant portal</a></p>
     </form>
   </div>
 </div>
 
-<script src="js/server-sync.js?v=srv-68"></script>
-<script src="js/common.js?v=srv-68"></script>
-<script src="js/ams.js?v=srv-68"></script>
+<script src="js/server-sync.js?v=srv-76"></script>
+<script src="js/common.js?v=srv-76"></script>
+<script src="js/ams.js?v=srv-76"></script>
 <script>
   amsInit();
   if (new URLSearchParams(location.search).get("expired"))

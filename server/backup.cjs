@@ -37,7 +37,22 @@ function runBackup(dataDir, log) {
     if (m && new Date(m[1]).getTime() < cutoff) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
 
-  if (log) log(`  Backup written: ${path.relative(dataDir, dbTarget)}${fs.existsSync(filesTarget) ? " + files" : ""}`);
+  /* optional off-site copy: set KII_BACKUP_DIR to another disk/share so snapshots
+     survive losing the machine that hosts the database */
+  const offsite = process.env.KII_BACKUP_DIR;
+  if (offsite) {
+    try {
+      fs.mkdirSync(offsite, { recursive: true });
+      if (fs.existsSync(dbTarget)) fs.copyFileSync(dbTarget, path.join(offsite, path.basename(dbTarget)));
+      if (fs.existsSync(filesTarget)) fs.cpSync(filesTarget, path.join(offsite, path.basename(filesTarget)), { recursive: true });
+      for (const name of fs.readdirSync(offsite)) {
+        const m = name.match(/(\d{4}-\d{2}-\d{2})/);
+        if (m && new Date(m[1]).getTime() < cutoff) fs.rmSync(path.join(offsite, name), { recursive: true, force: true });
+      }
+    } catch (e) { if (log) log("  Off-site backup copy failed: " + e.message); }
+  }
+
+  if (log) log(`  Backup written: ${path.relative(dataDir, dbTarget)}${fs.existsSync(filesTarget) ? " + files" : ""}${offsite ? " (+ off-site copy)" : ""}`);
   return dbTarget;
 }
 

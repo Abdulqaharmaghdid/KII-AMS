@@ -7,8 +7,10 @@
    Opened without the server (e.g. a plain static host or the automated tests) it does nothing. */
 (function () {
   "use strict";
-  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id",
-    kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id" };
+  const ITEM_KEYS = { kii_users: "email", kii_staff: "id", kii_ams_applicants: "id", kii_ams_notifs: "id", kii_ams_messages: "id", kii_ams_prs: "id", kii_ams_itasks: "id", kii_ams_announce: "id",
+    kii_hr_people: "id", kii_hr_leave: "id", kii_hr_payslips: "id", kii_hr_jobs: "id", kii_hr_candidates: "id",
+    kii_ams_expenses: "id", kii_ams_budgets: "id",
+    kii_ams_partners: "id", kii_ams_agreements: "id", kii_ams_engagements: "id" };
   const APPEND_KEYS = new Set(["kii_ams_audit"]), PROPS_KEYS = new Set(["kii_ams_chat", "kii_ams_stchat"]);
   const CLIENT_ONLY = new Set(["kii_session", "kii_admin_session", "kii_admin_session_seen", "kii_login_locks", "kii_files_pending", "kii_chat_reads"]);
   const synced = k => typeof k === "string" && k.startsWith("kii_") && !CLIENT_ONLY.has(k);
@@ -100,15 +102,21 @@
     }
     return { key: k, op: "set", value: n };
   }
-  function banner(text) {
+  let rejectedList = [];
+  function syncDot(state) {
+    const el = document.getElementById("kiiSyncDot");
+    if (el) { el.dataset.state = state; el.title = { saving: "Saving…", saved: "All changes saved to the server",
+      offline: "Offline — changes are held in this browser and retried", error: "Some changes were rejected by the server" }[state] || state; }
+  }
+  function banner(text, err) {
     let el = document.getElementById("kiiSyncBanner");
     if (!text) { el?.remove(); return; }
     if (!el && document.body) {
       el = document.createElement("div"); el.id = "kiiSyncBanner";
-      el.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:10px 18px;border-radius:10px;font:600 13px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.25)";
+      el.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:99999;background:#7f1d1d;color:#fff;padding:10px 18px;border-radius:10px;font:600 13px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:min(92vw,720px)";
       document.body.appendChild(el);
     }
-    if (el) el.textContent = text;
+    if (el) { el.textContent = text; el.style.background = err ? "#7f1d1d" : "#4a3208"; }
   }
   function flush() {
     scheduled = false;
@@ -119,15 +127,22 @@
     const snap = new Map(), ops = [];
     for (const k of keys) { const v = localStorage.getItem(k); snap.set(k, v); const op = diff(k, base[k] ?? null, v); if (op) ops.push(op); }
     if (!ops.length) return Promise.resolve();
+    syncDot("saving");
     // keepalive lets a small save finish while the page is closing; the size cap switches big ones to a normal request
     flushing = post("/api/state", { ops }, JSON.stringify({ ops }).length < 60000).then(r => {
       if (r && r.ok) {
         for (const [k, v] of snap) { if (v == null) delete base[k]; else base[k] = v; }
-        if ((r.json.rejected || []).length) console.warn("KII server did not accept:", r.json.rejected);
-        banner("");
+        const rejected = r.json.rejected || [];
+        if (rejected.length) {
+          rejectedList = rejected;
+          console.warn("KII server did not accept:", rejected);
+          banner(`${rejected.length} change(s) were rejected by the server (${rejected.slice(0, 3).join(", ")}${rejected.length > 3 ? "…" : ""}). Your copy may be out of date — reload to see the shared version.`, true);
+          syncDot("error");
+        } else { rejectedList = []; banner(""); syncDot("saved"); }
       } else {
         keys.forEach(k => dirty.add(k));
         banner(r && r.status === 401 ? "Your session has ended. Please sign in again." : "Not saved to the KII server yet. Retrying…");
+        syncDot("offline");
         clearTimeout(retry); retry = setTimeout(schedule, 3000);
       }
       flushing = null;
@@ -135,6 +150,7 @@
     });
     return flushing;
   }
+  S.rejected = () => rejectedList;
   function schedule() { if (!scheduled) { scheduled = true; queueMicrotask(flush); } }
   S.flush = flush;
   proto.setItem = function (k, v) {
