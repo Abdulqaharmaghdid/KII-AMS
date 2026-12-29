@@ -53,8 +53,11 @@ const HR_DEFAULTS = {
 /* ---------- storage ---------- */
 const hrGet = k => { try { return JSON.parse(localStorage.getItem(k)) || (k === HRK.SET ? {} : []); } catch { return k === HRK.SET ? {} : []; } };
 const hrSave = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const hrCurrentSlips = () => Payslip.current(hrGet(HRK.SLIPS));
+const hrPaymentSlips = () => hrSeesPay() || (staff.role === "finance_manager" && can("manage_financials")) ? hrCurrentSlips() : [];
 function hrUpsert(k, item) {
   const l = hrGet(k), i = l.findIndex(x => x.id === item.id);
+  if (k === HRK.SLIPS && item.inputs) item.version = (item.version || 0) + 1;
   if (i >= 0) l[i] = item; else l.unshift(item);
   hrSave(k, l);
   return item;
@@ -203,7 +206,8 @@ function hrCalcSlip(e, period, extra = {}) {
   const base = +pay.base || 0;
   const allowances = (pay.allowances || []).filter(a => +a.amount).map(a => ({ name: a.name, amount: +a.amount }));
   const overtimeHours = +extra.overtimeHours || 0, bonus = +extra.bonus || 0, otherDed = +extra.otherDeduction || 0;
-  const overtime = rnd(overtimeHours * base / ((+set.workDaysMonth || 22) * 8) * (+set.overtimeRate || 1.5));
+  const standard = +set.standardHours || (+set.workDaysMonth || 22) * 8;
+  const overtime = rnd(overtimeHours * base / standard * (+set.overtimeRate || 1.5));
   const unpaidDays = hrUnpaidDays(e.id, period);
   const unpaid = rnd(base / (+set.workDaysMonth || 22) * unpaidDays);
   const gross = rnd(base + allowances.reduce((s, a) => s + a.amount, 0) + overtime + bonus);
@@ -221,50 +225,14 @@ function hrCalcSlip(e, period, extra = {}) {
   return { id: `ps_${e.id}_${period}`, staffId: e.id, name: e.name, employeeNo: e.employeeNo || "", department: e.department || "",
     jobTitle: e.jobTitle || "", period, currency: cur, base, allowances, overtimeHours, overtime, bonus, unpaidDays,
     otherDeduction: otherDed, otherLabel: extra.otherLabel || "", gross, deductions, totalDeductions, net: rnd(gross - totalDeductions),
-    employerSS, employerCost: rnd(gross + employerSS),
+    employerSS, employerCost: rnd(gross + employerSS), employmentStatus: e.status || "Active",
+    hourlyRate: base / standard, standard, multiplier: +set.overtimeRate || 1.5,
     bank: e.bank?.account ? `${e.bank.name || ""} ····${String(e.bank.account).slice(-4)}` : "", status: "Draft" };
 }
 
 /* ---------- printable payslip on KII letterhead ---------- */
 function hrPrintSlip(s) {
-  const w = window.open("", "_blank");
-  if (!w) return alert("Please allow pop-ups to print the payslip.");
-  const row = (l, v, cls = "") => `<tr class="${cls}"><td>${escA(l)}</td><td class="n">${hrMoney(v, s.currency)}</td></tr>`;
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Payslip ${escA(s.period)} — ${escA(s.name)}</title><style>
-    body{font:13px/1.55 'Segoe UI',Arial,sans-serif;color:#14202b;margin:0;padding:36px 44px}
-    .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #166e4a;padding-bottom:12px}
-    .hd img{height:52px}.hd .rt{text-align:right;font-size:12px;color:#64748b}
-    h1{font-size:1.25rem;color:#0a2c1e;margin:20px 0 4px}.sub{color:#64748b;margin-bottom:18px}
-    .meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 20px;background:#f6faf8;border:1px solid #d7e7de;border-radius:10px;padding:14px 18px;margin-bottom:18px}
-    .meta div span{display:block;font-size:.7rem;text-transform:uppercase;letter-spacing:.4px;color:#64748b}
-    .cols{display:grid;grid-template-columns:1fr 1fr;gap:22px}
-    table{width:100%;border-collapse:collapse}td{padding:7px 4px;border-bottom:1px solid #eef2f6}td.n{text-align:right;font-variant-numeric:tabular-nums}
-    th{text-align:left;font-size:.75rem;text-transform:uppercase;letter-spacing:.4px;color:#166e4a;border-bottom:2px solid #166e4a;padding:6px 4px}
-    tr.t td{font-weight:700;border-top:2px solid #14202b}
-    .net{margin-top:20px;display:flex;justify-content:space-between;align-items:center;background:#166e4a;color:#fff;border-radius:10px;padding:14px 20px;font-size:1.05rem}
-    .net b{font-size:1.4rem}.emp{margin-top:14px;font-size:.8rem;color:#64748b}
-    .foot{margin-top:36px;border-top:1px solid #e2e8f0;padding-top:10px;font-size:.72rem;color:#94a3b8;text-align:center}
-    .printbtn{margin-top:22px;padding:9px 24px;background:#166e4a;color:#fff;border:0;border-radius:8px;cursor:pointer}
-    @media print{body{padding:12mm}.printbtn{display:none}.net{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body>
-  <div class="hd"><img src="${location.origin}${location.pathname.replace(/[^/]*$/, "")}asset/kii_logocl.png" alt="KII"><div class="rt">Kurdistan Innovation Institute<br>People &amp; Culture — Confidential</div></div>
-  <h1>Payslip — ${escA(hrMonthName(s.period))}</h1><div class="sub">Reference ${escA(s.id)} · ${s.status === "Issued" ? "issued " + escA(amsFmtDate(s.issuedAt)) : "DRAFT — not yet issued"}</div>
-  <div class="meta">
-    <div><span>Employee</span><b>${escA(s.name)}</b></div><div><span>Employee no.</span>${escA(s.employeeNo || "—")}</div><div><span>Department</span>${escA(s.department || "—")}</div>
-    <div><span>Position</span>${escA(s.jobTitle || "—")}</div><div><span>Pay period</span>${escA(hrMonthName(s.period))}</div><div><span>Paid to</span>${escA(s.bank || "—")}</div>
-  </div>
-  <div class="cols">
-    <table><tr><th>Earnings</th><th></th></tr>${row("Basic salary", s.base)}${(s.allowances || []).map(a => row(a.name, a.amount)).join("")}
-      ${s.overtime ? row(`Overtime (${s.overtimeHours} h)`, s.overtime) : ""}${s.bonus ? row("Bonus", s.bonus) : ""}${row("Gross pay", s.gross, "t")}</table>
-    <table><tr><th>Deductions</th><th></th></tr>${(s.deductions || []).map(d => row(d.name, d.amount)).join("") || '<tr><td colspan="2" style="color:#94a3b8">None</td></tr>'}
-      ${row("Total deductions", s.totalDeductions, "t")}</table>
-  </div>
-  <div class="net"><span>Net pay</span><b>${hrMoney(s.net, s.currency)}</b></div>
-  <div class="emp">Employer contributions (not deducted from your pay): social security ${hrMoney(s.employerSS, s.currency)}.</div>
-  <button class="printbtn" onclick="window.print()">Print / Save as PDF</button>
-  <div class="foot">This payslip is confidential. Questions? Contact People &amp; Culture. Generated ${escA(amsFmtDateTime(new Date().toISOString()))}</div>
-  </body></html>`);
-  w.document.close();
+  return showSalary(s);
 }
 
 /* ---------- month calendar (leave, holidays, weekends) ---------- */
@@ -321,7 +289,7 @@ function myOverview(body, me) {
   const annual = bal.find(b => b.type.id === "annual"), sick = bal.find(b => b.type.id === "sick");
   const mine = hrLeaveOf(me.id).sort((a, b) => a.from.localeCompare(b.from));
   const upcoming = mine.filter(r => r.to >= hrToday() && ["Approved", "Pending"].includes(r.status)).slice(0, 4);
-  const slip = hrGet(HRK.SLIPS).filter(s => s.staffId === me.id && s.status === "Issued").sort((a, b) => b.period.localeCompare(a.period))[0];
+  const slip = hrCurrentSlips().filter(s => s.staffId === me.id && Payslip.issued(s)).sort((a, b) => b.period.localeCompare(a.period))[0];
   const mgr = me.managerId ? hrName(me.managerId) : null;
   const lvl = hrLevel(me);
   const nextHol = (() => { for (let d = new Date(), i = 0; i < 400; i++, d.setDate(d.getDate() + 1)) { const h = hrHoliday(hrIso(d)); if (h) return { ...h, iso: hrIso(d) }; } return null; })();
@@ -467,8 +435,9 @@ const hrHolidayList = year => (hrSettings().holidays || []).map(h => ({ name: h.
 
 function myPay(body, me) {
   const pay = me.pay || {}, cur = pay.currency || "USD";
-  const slips = hrGet(HRK.SLIPS).filter(s => s.staffId === me.id && s.status === "Issued").sort((a, b) => b.period.localeCompare(a.period));
-  const ytd = slips.filter(s => s.period.startsWith(String(hrYear())));
+  const slips = hrGet(HRK.SLIPS).filter(s => s.staffId === me.id && Payslip.issued(s)).sort((a, b) => b.period.localeCompare(a.period));
+  const current = Payslip.current(slips);
+  const ytd = current.filter(s => s.period.startsWith(String(hrYear())) && s.currency === cur);
   const allow = (pay.allowances || []).reduce((s, a) => s + (+a.amount || 0), 0);
   body.innerHTML = `
     <div class="stat-grid cols5">
@@ -489,14 +458,16 @@ function myPay(body, me) {
         `<tr><td>${amsFmtDate(h.effective || h.at)}</td><td>${hrMoney(h.base, h.currency || cur)}</td><td class="sub2">${escA(h.reason || "")}</td></tr>`).join("")}</tbody></table>`
         : '<div class="empty-state">No changes recorded yet.</div>'}</div>
     </div>
-    <div class="ams-card"><h3>Payslips</h3>
+    <div class="ams-card"><h3>My Payslips</h3>
       <table class="tbl"><thead><tr><th>Period</th><th>Gross</th><th>Deductions</th><th>Net pay</th><th>Issued</th><th></th></tr></thead><tbody>
       ${slips.map(s => `<tr><td><b>${escA(hrMonthName(s.period))}</b></td><td>${hrMoney(s.gross, s.currency)}</td><td>${hrMoney(s.totalDeductions, s.currency)}</td>
         <td><b class="money-green">${hrMoney(s.net, s.currency)}</b></td><td class="sub2">${amsFmtDate(s.issuedAt)}</td>
-        <td><button class="abtn ghost sm" data-slip="${escA(s.id)}">${IC.report} View / print</button></td></tr>`).join("")
+        <td>${current.includes(s) ? "" : "Superseded · "}<button class="abtn ghost sm" data-slip="${escA(s.id)}">${IC.report} View</button>
+        <button class="abtn sm" data-download="${escA(s.id)}">Download PDF</button></td></tr>`).join("")
         || '<tr><td colspan="6"><div class="empty-state">No payslips issued yet.</div></td></tr>'}</tbody></table>
       <div class="sub2">Payslips are confidential — only you and authorised payroll staff can see them.</div></div>`;
   $$ams("[data-slip]", body).forEach(b => b.addEventListener("click", () => hrPrintSlip(slips.find(s => s.id === b.dataset.slip))));
+  $$ams("[data-download]", body).forEach(b => b.onclick = () => showSalary(slips.find(s => s.id === b.dataset.download), true));
 }
 
 /* ---------- career path ---------- */

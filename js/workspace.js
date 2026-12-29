@@ -117,14 +117,14 @@ async function viewApprovals(el) {
   /* payslips awaiting my verification */
   if (can("manage_payroll")) {
     const n = hrGet(HRK.SLIPS).filter(s => s.status === "Draft").length;
-    if (n) items.push({ area: "Payroll", title: `${n} draft payslip(s)`, sub: "Review and verify", href: "?v=hr&tab=payroll" });
+    if (n) items.push({ area: "Payroll", title: `${n} draft payslip(s)`, sub: "Review and verify", href: "?v=hr&tab=payslips" });
   }
   /* finance: expense claims to approve + payments waiting */
   if (can("manage_financials")) {
     finGet(FINK.EXP).filter(x => x.status === "Requested").forEach(x => items.push({
       area: "Finance", title: `${x.no} — ${x.title}`, sub: `${x.requestedBy} · ${hrMoney(x.amount, x.currency)}`,
       href: "?v=finance&tab=expenses&f=open", age: x.created }));
-    const due = hrGet(HRK.SLIPS).filter(s => s.status === "Issued").length +
+    const due = hrPaymentSlips().filter(s => s.status === "Issued").length +
       finGet(FINK.EXP).filter(x => x.status === "Approved").length;
     if (due) items.push({ area: "Finance", title: `${due} payment(s) in the queue`, sub: "Issued payslips and approved expenses", href: "?v=finance&tab=payments" });
   }

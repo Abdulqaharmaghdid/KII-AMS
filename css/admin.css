@@ -390,6 +390,16 @@ html { scrollbar-gutter: stable; }
 }
 .ams-tabs a:hover { color: var(--g-side); }
 .ams-tabs a.active { color: var(--g-side); border-bottom-color: var(--g-active); }
+.salary-panel { min-width: 0; overflow-x: auto; }
+.salary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px 16px; margin: 12px 0 20px; }
+.salary-grid label { min-width: 0; }
+.salary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#salaryTotals { gap: 12px 24px; margin: 16px 0; padding: 14px; border-radius: 10px; background: #195da810; font-size: .86rem; }
+#salaryTotals b { display: block; font-size: 1rem; }
+.salary-preview { width: min(720px, 95vw); max-height: 94dvh; padding: 0; border: 0; border-radius: 12px; background: white; }
+.salary-preview::backdrop { background: #081e38b8; }
+.salary-preview .page-head-row { position: sticky; top: 0; padding: 10px 14px; background: #eef5fc; margin: 0; }
+.salary-preview canvas { display: block; width: 100%; height: auto; }
 
 /* ============ alerts ============ */
 .alert-li { display: flex; align-items: center; gap: 11px; padding: 9px 0; border-bottom: 1px solid #f1f5f9; font-size: .82rem; }

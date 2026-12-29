@@ -10,6 +10,7 @@ const { autoBackup } = require("./backup.cjs");
 const Relations = require("../js/public-relations.js");
 const Communications = require("../js/communications.js");
 const teamCalendarFeed = require("../js/team-calendar.js");
+const Payslip = require("../js/payslip.js");
 
 const PORT = +process.env.PORT || 8091, HOST = process.env.HOST || "0.0.0.0";
 const ROOT = path.resolve(__dirname, ".."), DATA = process.env.KII_DATA_DIR || path.join(ROOT, "data"), FILES = path.join(DATA, "files");
@@ -160,6 +161,11 @@ const HR_SELF_FIELDS = ["personal", "emergency", "skills", "goals", "selfAssessm
 const HR_MANAGER_FIELDS = ["goals", "reviews", "devPlan"];
 const LEAVE_DECISION = ["status", "decidedBy", "decidedById", "decidedAt", "decisionNote", "history"];
 const hrSeesPay = st => can(st, "manage_payroll");
+const paysFinance = st => st.role === "finance_manager" && can(st, "manage_financials");
+function payrollAudit(st, action, slip) {
+  const event = { date: now(), by: st.name, action: "Payslip " + action, detail: slip.id + (slip.replaces ? ` replaces ${slip.replaces}` : "") };
+  store("kii_ams_audit", [event, ...json("kii_ams_audit", [])].slice(0, CAPS.kii_ams_audit), "staff:" + st.id);
+}
 const hrRecruits = st => can(st, "manage_recruitment") || can(st, "manage_hr");
 /* server-side working-day + balance engine — the client preview warns, but the
    server must enforce balances itself (same rules as hrWorkdays/hrBalance in js/hr.js) */
@@ -248,11 +254,13 @@ function hrReadable(st, key, list) {
       : r.status === "Approved" ? [{ id: r.id, staffId: r.staffId, name: r.name, from: r.from, to: r.to, half: r.half, days: r.days, status: r.status, type: "private" }] : []);
   }
   if (key === "kii_hr_payslips") {
+    if (st.mustChangePassword) return [];
     if (hrSeesPay(st)) return list;
     /* finance sees a projection (enough to pay salaries) without gross/deduction detail */
-    if (can(st, "view_financials"))
-      return list.map(x => ({ id: x.id, staffId: x.staffId, name: x.name, period: x.period, net: x.net, currency: x.currency, status: x.status, issuedAt: x.issuedAt, paidAt: x.paidAt, paidBy: x.paidBy }));
-    return list.filter(x => x.staffId === st.id && x.status === "Issued");
+    const current = new Set(Payslip.current(list));
+    return list.filter(x => Payslip.issued(x) && (x.staffId === st.id || (paysFinance(st) && current.has(x))))
+      .map(x => x.staffId === st.id ? omit(x, ["bank", "correctionReason"]) :
+        { id: x.id, staffId: x.staffId, name: x.name, period: x.period, net: x.net, currency: x.currency, status: x.status, issuedAt: x.issuedAt, paidAt: x.paidAt, paidBy: x.paidBy });
   }
   if (key === "kii_hr_jobs") return hrRecruits(st) ? list : list.filter(j => j.status === "Open" || j.hiringManagerId === st.id);
   if (key === "kii_hr_candidates") {
@@ -263,7 +271,7 @@ function hrReadable(st, key, list) {
   return list;
 }
 /* returns the record to store, or null to reject the write */
-function hrWrite(st, key, cur, item) {
+function hrWrite(st, key, cur, item, list) {
   if (key === "kii_hr_people") {
     if (can(st, "manage_payroll")) return item;
     if (can(st, "manage_hr")) {
@@ -293,17 +301,44 @@ function hrWrite(st, key, cur, item) {
     return null;
   }
   if (key === "kii_hr_payslips") {
-    if (!can(st, "manage_payroll")) {
-      /* finance may only mark an issued slip paid — nothing else */
-      if (can(st, "manage_financials") && cur && cur.status === "Issued" && item.status === "Paid")
-        return { ...cur, status: "Paid", paidAt: item.paidAt || new Date().toISOString(), paidBy: item.paidBy || st.name };
-      return null;
+    if (st.mustChangePassword || typeof item.id !== "string" || !item.id.trim()) return null;
+    const same = list.filter(x => x.staffId === item.staffId && x.period === item.period);
+    const active = Payslip.current(same);
+    if (cur && (cur.id !== item.id || cur.staffId !== item.staffId || cur.period !== item.period || !active.includes(cur))) return null;
+    /* finance may only mark an issued slip paid — nothing else */
+    if (cur?.status === "Issued" && item.status === "Paid" && (hrSeesPay(st) || paysFinance(st)))
+      return { ...cur, status: "Paid", paidAt: now(), paidBy: st.name };
+    if (!hrSeesPay(st)) return null;
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(item.period) || !item.staffId || (cur && Payslip.issued(cur))) return null;
+    if (cur && (cur.replaces !== item.replaces || (cur.inputs && !item.inputs))) return null;
+    const original = active.find(x => x.id === item.replaces && Payslip.issued(x));
+    if (item.replaces && (!original || original.currency !== "USD" || !item.inputs || typeof item.correctionReason !== "string" || !item.correctionReason.trim())) return null;
+    if (!cur && (item.status !== "Draft" || active.some(x => x !== original))) return null;
+    if (item.inputs && item.version !== (cur?.version || 0) + 1) return null;
+    if (cur?.status === "Verified" && (item.status === "Issued" || (original?.status === "Paid" && item.status === "Paid"))) {
+      const slip = { ...cur, status: "Issued", issuedAt: now(), issuedBy: st.name, bank: item.bank };
+      if (cur.inputs) slip.version = item.version;
+      if (original?.status === "Paid") Object.assign(slip, { status: "Paid", paidAt: original.paidAt, paidBy: original.paidBy });
+      return slip;
     }
-    const flow = { Draft: ["Verified"], Verified: ["Issued", "Draft"], Issued: ["Paid"], Paid: [] };
-    if (!cur) return item.status === "Draft" || !item.status ? item : null;
-    if (item.status === cur.status)
-      return ["Issued", "Paid"].includes(cur.status) ? null : item;
-    return (flow[cur.status] || []).includes(item.status) ? item : null;
+    if (cur?.status === "Draft" && item.status === "Verified")
+      return { ...cur, status: "Verified", verifiedAt: now(), verifiedBy: st.name, version: item.version };
+    if (cur?.status === "Verified" && item.status === "Draft")
+      return { ...omit(cur, ["verifiedBy", "verifiedAt"]), status: "Draft", version: item.version };
+    if (item.status !== "Draft" || (cur && cur.status !== "Draft")) return null;
+    const profile = hrPeople().find(x => x.id === item.staffId);
+    const account = json("kii_staff", []).find(x => x.id === item.staffId);
+    if (!original && !profile && !account) return null;
+    if (!item.inputs) return item;
+    if (!original && profile?.pay?.currency === "IQD") return null;
+    if (!/^\d{4}-\d\d-\d\d$/.test(item.paymentDate)) return null;
+    try {
+      if (new Date(item.paymentDate).toISOString().slice(0, 10) !== item.paymentDate) return null;
+      const person = original || profile || {};
+      return { ...item, ...Payslip.calculate(item.inputs), name: original?.name || account?.name || person.name,
+        employeeNo: person.employeeNo || "", jobTitle: person.jobTitle || "", department: person.department || "",
+        employmentStatus: original?.employmentStatus || profile?.status || "Active", by: st.name };
+    } catch { return null; }
   }
   if (key === "kii_hr_jobs") return hrRecruits(st) ? item : null;
   if (key === "kii_hr_candidates") {
@@ -317,7 +352,7 @@ function hrWrite(st, key, cur, item) {
   }
   return null;
 }
-const hrCanRemove = (st, key) => key === "kii_hr_payslips" ? can(st, "manage_payroll")
+const hrCanRemove = (st, key, cur) => key === "kii_hr_payslips" ? !st.mustChangePassword && can(st, "manage_payroll") && cur.status === "Draft"
   : key === "kii_hr_jobs" || key === "kii_hr_candidates" ? hrRecruits(st) : can(st, "manage_hr");
 /* hr/emp/<staffId>/… = employee documents (sick notes, contracts) · hr/cand/<candidateId>/… = CVs */
 function hrFileAllowed(st, id, owner) {
@@ -438,9 +473,11 @@ function applyItems(ctx, op, rejected) {
     if (key === "kii_users" || key === "kii_staff") for (const f of SECRET) if (!(f in item) && cur && f in cur) next[f] = cur[f];
     if (st) {
       if (key.startsWith("kii_hr_")) {
-        const r = hrWrite(st, key, cur, item);
+        const r = hrWrite(st, key, cur, item, list);
         if (!r) { rejected.push(key + ":" + idOf(item)); continue; }
         next = r;
+        if (key === "kii_hr_payslips") payrollAudit(st, (!cur ? "created" : next.status === "Draft" ? "modified" : next.status) +
+          (next.inputs && next.inputs.override !== "" ? " · manual overtime" : ""), next);
       }
       if (key === "kii_ams_applicants") {
         const allow = recAllowedFields(st);
@@ -533,8 +570,9 @@ function applyItems(ctx, op, rejected) {
       && !(key === "kii_ams_budgets" && !can(st, "manage_financials"))
       && !(key === "kii_ams_expenses" && !can(st, "manage_financials") && !(cur.requestedById === st.id && cur.status === "Requested"))
       && !(["kii_ams_partners", "kii_ams_agreements", "kii_ams_engagements"].includes(key) && !can(st, "manage_ext_relations"))
-      && !(key.startsWith("kii_hr_") && !hrCanRemove(st, key))
+      && !(key.startsWith("kii_hr_") && !hrCanRemove(st, key, cur))
       : key === "kii_ams_applicants" && ownsPortal(cur.id, e) && !cur.portalData?.submitted && !cur.portalData?.withdrawn;
+    if (ok && key === "kii_hr_payslips") payrollAudit(st, "draft removed", cur);
     if (ok) list.splice(i, 1); else rejected.push(key + ":-" + id);
   }
   store(key, CAPS[key] ? list.slice(0, CAPS[key]) : list, who(ctx));
@@ -653,6 +691,16 @@ async function api(req, res, url) {
   const ctx = context(req);
 
   if (route === "GET /api/state") return send(res, 200, statePayload(ctx, req));
+
+  if (route === "POST /api/payslip") {
+    const data = await readJson(req), me = context(req).staff;
+    if (!me || me.mustChangePassword) return send(res, 403, { error: "Staff sign-in required." });
+    const list = json("kii_hr_payslips", []), slip = list.find(s => s.id === data?.id);
+    if (!slip || !(hrSeesPay(me) || (slip.staffId === me.id && Payslip.issued(slip))))
+      return send(res, 404, { error: "Payslip unavailable." });
+    payrollAudit(me, data.download ? "download" : "view", slip);
+    return send(res, 200, { slip: omit(slip, ["bank", "correctionReason"]), ytd: Payslip.yearTotals(slip, list) });
+  }
 
   if (route === "GET /api/team-calendar") {
     if (!ctx.staff || ctx.staff.mustChangePassword) return send(res, 403, { error: "Staff sign-in required." });

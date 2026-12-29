@@ -13,7 +13,7 @@ function viewHR(el) {
   const tabs = [["dashboard", "Dashboard"]];
   if (hrIsHR() || hrSeesPay()) tabs.push(["employees", "Employees"]);
   if (hrIsHR()) tabs.push(["leave", "Leave"]);
-  if (can("manage_payroll")) tabs.push(["payroll", "Payroll"]);
+  if (can("manage_payroll")) tabs.push(["payroll", "Payroll"], ["payslips", "Payslip Management"]);
   if (hrRecruits()) tabs.push(["jobs", "Vacancies"], ["pipeline", "Candidates"]);
   if (hrIsHR()) tabs.push(["policies", "Policies"]);
   const hidden = { employee: "employees", job: "jobs", candidate: "pipeline" };
@@ -26,7 +26,7 @@ function viewHR(el) {
   const body = $ams("#hrBody", el);
   if (!allowed) { body.innerHTML = '<div class="ams-card"><div class="empty-state">Your role does not include this HR area.</div></div>'; return; }
   ({ dashboard: hrDashboard, employees: hrEmployeesView, employee: hrEmployeeView, leave: hrLeaveAdmin, payroll: hrPayroll,
-    policies: hrPolicies, jobs: recJobs, job: recJobEdit, pipeline: recPipeline, candidate: recCandidate }[t] || hrDashboard)(body);
+    payslips: hrPayslips, policies: hrPolicies, jobs: recJobs, job: recJobEdit, pipeline: recPipeline, candidate: recCandidate }[t] || hrDashboard)(body);
 }
 
 /* ---------- dashboard ---------- */
@@ -50,7 +50,7 @@ function hrDashboard(body) {
   alerts.sort((a, b) => a.d.localeCompare(b.d));
   const byDept = {}; emps.forEach(e => byDept[e.department || "Unassigned"] = (byDept[e.department || "Unassigned"] || 0) + 1);
   const maxD = Math.max(1, ...Object.values(byDept));
-  const lastSlips = (() => { const issued = hrGet(HRK.SLIPS).filter(s => s.status === "Issued"); const per = issued.map(s => s.period).sort().pop(); return per ? { per, list: issued.filter(s => s.period === per) } : null; })();
+  const lastSlips = (() => { const issued = hrCurrentSlips().filter(Payslip.issued); const per = issued.map(s => s.period).sort().pop(); return per ? { per, list: issued.filter(s => s.period === per) } : null; })();
   body.innerHTML = `
     <div class="stat-grid">
       ${statCard("#15803d", "#d1fae5", IC.users, emps.length, "Employees", `${emps.filter(e => !e.linked).length} without system login`)}
@@ -355,7 +355,7 @@ function hrPayTotals(slips) {
 function hrPayroll(body) {
   const period = P.get("pp") || hrToday().slice(0, 7);
   const emps = hrEmployees().filter(e => e.status !== "Left"), withPay = emps.filter(e => +e.pay?.base > 0);
-  const slips = hrGet(HRK.SLIPS).filter(s => s.period === period);
+  const slips = hrCurrentSlips().filter(s => s.period === period && (!s.replaces || Payslip.issued(s)));
   const drafts = slips.filter(s => s.status === "Draft"), issued = slips.filter(s => s.status === "Issued");
   const verified = slips.filter(s => s.status === "Verified");
   const set = hrSettings().payroll;
@@ -371,7 +371,7 @@ function hrPayroll(body) {
           <button class="abtn ghost sm" id="bankCsv" ${issued.length + slips.filter(s => s.status === "Paid").length ? "" : "disabled"}>${IC.report} Bank transfer file</button></div></div>
       ${emps.length - withPay.length ? `<div class="hr-note" style="margin-top:10px">${emps.length - withPay.length} employee(s) have no salary set and are skipped: ${escA(emps.filter(e => !(+e.pay?.base > 0)).map(e => e.name).slice(0, 6).join(", "))}${emps.length - withPay.length > 6 ? "…" : ""}. Set pay in their profile.</div>` : ""}
       <table class="tbl" style="margin-top:12px"><thead><tr><th>Employee</th><th>Basic</th><th>Allowances</th><th>Overtime h</th><th>Bonus</th><th>Other deduction</th><th>Gross</th><th>Deductions</th><th>Net</th><th>Status</th><th></th></tr></thead><tbody>
-      ${slips.sort((a, b) => a.name.localeCompare(b.name)).map(s => { const d = s.status === "Draft";
+      ${slips.sort((a, b) => a.name.localeCompare(b.name)).map(s => { const d = s.status === "Draft" && !s.inputs;
         return `<tr data-ps="${escA(s.id)}"><td><b>${escA(s.name)}</b><div class="sub2">${escA(s.jobTitle || "")}</div></td><td>${hrMoney(s.base, s.currency)}</td>
           <td>${hrMoney((s.allowances || []).reduce((t, a) => t + a.amount, 0), s.currency)}</td>
           <td>${d ? `<input type="number" min="0" step="0.5" class="ps-in" data-f="overtimeHours" value="${s.overtimeHours || ""}" style="width:70px">` : s.overtimeHours || "—"}</td>
@@ -393,7 +393,7 @@ function hrPayroll(body) {
     let n = 0;
     withPay.forEach(e => {
       const old = slips.find(s => s.staffId === e.id);
-      if (old?.status === "Issued") return;
+      if (old && (old.status !== "Draft" || old.inputs)) return;
       hrUpsert(HRK.SLIPS, { ...hrCalcSlip(e, period, old || {}), createdAt: new Date().toISOString(), by: staff.name }); n++;
     });
     amsAudit(staff.name, "Payroll drafts generated", `${hrMonthName(period)}: ${n} payslip(s)`);
@@ -407,7 +407,7 @@ function hrPayroll(body) {
     route();
   }));
   $ams("#verifyBtn", body).addEventListener("click", () => {
-    const list = hrGet(HRK.SLIPS).filter(s => s.period === period && s.status === "Draft");
+    const list = drafts;
     if (!list.length || !confirm(`Mark ${list.length} draft payslip(s) for ${hrMonthName(period)} as verified?`)) return;
     const now = new Date().toISOString();
     list.forEach(s => hrUpsert(HRK.SLIPS, { ...s, status: "Verified", verifiedAt: now, verifiedBy: staff.name }));
@@ -415,7 +415,7 @@ function hrPayroll(body) {
     route();
   });
   $ams("#issueBtn", body).addEventListener("click", () => {
-    const list = hrGet(HRK.SLIPS).filter(s => s.period === period && s.status === "Verified");
+    const list = verified;
     if (!list.length || !confirm(`Issue ${list.length} verified payslip(s) for ${hrMonthName(period)}? They lock and employees are notified.`)) return;
     const now = new Date().toISOString();
     list.forEach(s => { const e = hrEmp(s.staffId);
@@ -473,7 +473,8 @@ function hrPolicies(body) {
         <div><label>Social security — employer %</label><input type="number" name="ssEmployer" step="0.1" min="0" value="${s.payroll.ssEmployer}"></div>
         <div><label>Income tax % (flat)</label><input type="number" name="taxRate" step="0.1" min="0" value="${s.payroll.taxRate}"></div>
         <div><label>Working days per month</label><input type="number" name="workDaysMonth" min="1" max="31" value="${s.payroll.workDaysMonth}"></div>
-        <div><label>Overtime multiplier</label><input type="number" name="overtimeRate" step="0.25" min="1" value="${s.payroll.overtimeRate}"></div></div>
+        <div><label>Overtime multiplier</label><input type="number" name="overtimeRate" step="0.25" min="1" value="${s.payroll.overtimeRate}"></div>
+        <div><label>Standard monthly hours for overtime</label><input type="number" name="standardHours" min="1" step="0.01" value="${s.payroll.standardHours || ""}" placeholder="Working days × 8"></div></div>
         <div class="sub2" style="margin-top:8px">Check these rates against current labour, tax and social-security regulations and your contracts before issuing payslips.</div></div>
         <h3 style="margin-top:16px">Departments</h3><textarea name="departments" rows="6" style="width:100%">${escA(s.departments.join("\n"))}</textarea>
         <h3 style="margin-top:12px">Contract types</h3><textarea name="contractTypes" rows="4" style="width:100%">${escA(s.contractTypes.join("\n"))}</textarea></div>
@@ -499,7 +500,7 @@ function hrPolicies(body) {
       else { const [code, title, expect] = l.split("|").map(x => x.trim()); if (!cur || !code || !title) bad = true; else cur.levels.push({ code, title, expect: expect || "" }); } });
     if (bad || !ladder.length || ladder.some(t => !t.levels.length)) return alert("Career ladder: start each track with “# Track name” and list levels as “CODE | Title | Expectation”.");
     hrSave(HRK.SET, { leaveTypes: types, weekend: $$ams("[name=wk]:checked", body).map(c => +c.value), holidays, probationMonths: +f.probation.value || 0,
-      payroll: Object.fromEntries(["ssEmployee", "ssEmployer", "taxRate", "workDaysMonth", "overtimeRate"].map(k => [k, +f[k].value || 0])),
+      payroll: Object.fromEntries(["ssEmployee", "ssEmployer", "taxRate", "workDaysMonth", "overtimeRate", "standardHours"].map(k => [k, +f[k].value || 0])),
       departments: hrLines(f.departments.value), contractTypes: hrLines(f.contractTypes.value), ladder, updatedBy: staff.name, updatedAt: new Date().toISOString() });
     amsAudit(staff.name, "HR policies updated", `${types.length} leave types · ${holidays.length} holidays · ${ladder.length} career tracks`);
     alert("Policies saved."); route();

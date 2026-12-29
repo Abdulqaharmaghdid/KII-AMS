@@ -150,7 +150,7 @@ const clone = object => JSON.parse(JSON.stringify(object));
   check(record.uploads.filter(f => f._key === "transcript_0").length === 2, "AMS indexes all certificates");
   record.stage = "Pitch Deck"; record.stageForced = "Pitch Deck"; record.tasks = [{ id: "one", task: "Included task", status: "Open", due: "2026-10-31", assignedTo: "Applicant" }];
   a.ams.amsSaveApplicants([...records, { id: "old", name: "Excluded old project", appliedDate: "2025-01-01", stage: "Under Evaluation", status: "Active", tasks: [{ id: "old-task", task: "Excluded task", status: "Open", due: "2026-10-31" }] }]);
-  const scripts = ["procurement", "applicant-view", "reports", "system", "hr", "hr-admin", "recruitment", "communications", "communications-view", "public-relations", "team-calendar", "workspace", "finance", "ext-relations", "admin"];
+  const scripts = ["procurement", "applicant-view", "reports", "system", "payslip", "payslip-pdf", "hr", "payslip-management", "hr-admin", "recruitment", "communications", "communications-view", "public-relations", "team-calendar", "workspace", "finance", "ext-relations", "admin"];
   a.eval(scripts.map(name => read(`js/${name}.js`)).join(";\n") + ";window.adminTest = { inApplicationRange, tabApplication, ROUTES, P, hrWorkdays };");
   check(a.eval("hrWorkdays('2027-01-04','2027-01-04',true,2026)") === 0
     && a.eval("hrWorkdays('2027-01-04','2027-01-04',true,2027)") === 0.5

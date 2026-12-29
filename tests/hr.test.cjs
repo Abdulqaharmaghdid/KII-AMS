@@ -4,6 +4,7 @@ const assert = require("assert"), fs = require("fs"), os = require("os"), path =
 const PORT = 8097, BASE = `http://localhost:${PORT}`;
 process.env.KII_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kii-hr-test-"));
 const { server, db } = require("../server/server.cjs");
+const Payslip = require("../js/payslip.js");
 
 let checks = 0;
 const check = (ok, msg) => { assert.ok(ok, msg); checks++; };
@@ -14,6 +15,7 @@ const get = key => JSON.parse(db.prepare("SELECT value FROM kv WHERE key = ?").g
 const HRP = ["manage_hr", "manage_payroll", "manage_recruitment"];
 const staff = [
   { id: "st_hr", name: "Hana HR", email: "hr@kii.test", role: "hr_manager", perms: HRP },
+  { id: "st_hr_view", name: "HR Officer", email: "hr-view@kii.test", role: "hr_officer", perms: ["manage_hr", "view_financials"] },
   { id: "st_mgr", name: "Mira Manager", email: "mgr@kii.test", role: "technical_manager", perms: ["view_applicants", "manage_relations"] },
   { id: "st_pr", name: "PR lead", email: "pr@kii.test", role: "pr_manager", perms: ["manage_relations", "approve_relations"] },
   { id: "st_emp", name: "Elan Employee", email: "emp@kii.test", role: "evaluator", perms: ["view_applicants"] },
@@ -159,7 +161,7 @@ const pdf = "%PDF-1.4\n% test CV\n", b64 = s => Buffer.from(s).toString("base64"
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Issued" }])).length === 1, "a draft cannot be issued before verification");
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Paid" }])).length === 1, "a draft cannot jump to paid");
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Verified", verifiedBy: "Hana HR" }])).length === 0, "draft verifies");
-    check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Verified", net: 1 }])).length === 0, "a verified slip can still be corrected while verified");
+    check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Verified", net: 1 }])).length === 1, "a verified slip must return to draft before correction");
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Issued", issuedBy: "Hana HR", bank: { account: "IQ1" } }])).length === 0, "verified payslip issues");
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Issued", net: 5000 }])).length === 1, "an issued payslip's amounts are locked");
     check((await hr.items("kii_hr_payslips", [{ ...slip, status: "Paid", paidBy: "Hana HR" }])).length === 0, "issued payslip can be marked paid");
@@ -248,8 +250,8 @@ const pdf = "%PDF-1.4\n% test CV\n", b64 = s => Buffer.from(s).toString("base64"
       { id: "ps_fin_1", staffId: "st_oth", name: "Omed Other", period: "2026-04", net: 1900, gross: 2200, totalDeductions: 300, currency: "USD", status: "Issued" }]));
     s = await fin.state();
     const finSlips = s("kii_hr_payslips");
-    check(finSlips.length === get("kii_hr_payslips").length && finSlips.every(x => x.net !== undefined && x.gross === undefined && x.totalDeductions === undefined),
-      "finance sees every payslip as a projection (net/period/status — no gross or deductions)");
+    check(finSlips.length === get("kii_hr_payslips").filter(Payslip.issued).length && finSlips.every(x => x.net !== undefined && x.gross === undefined && x.totalDeductions === undefined),
+      "finance sees only a payment projection for released slips");
     check((await fin.items("kii_hr_payslips", [{ id: "ps_x", staffId: "st_oth", period: "2026-05", net: 1, status: "Draft" }])).length === 1,
       "finance cannot create payslips");
     check((await fin.items("kii_hr_payslips", [{ ...get("kii_hr_payslips").find(x => x.id === "ps_fin_1"), status: "Paid", net: 1, paidBy: "Fara Finance" }])).length === 0,
@@ -260,6 +262,37 @@ const pdf = "%PDF-1.4\n% test CV\n", b64 = s => Buffer.from(s).toString("base64"
       { id: "ps_fin_2", staffId: "st_oth", name: "Omed Other", period: "2026-05", net: 1900, currency: "USD", status: "Verified" }]));
     check((await fin.items("kii_hr_payslips", [{ ...get("kii_hr_payslips").find(x => x.id === "ps_fin_2"), status: "Issued" }])).length === 1,
       "finance cannot issue a payslip (payroll's step only)");
+    const key = "kii_hr_payslips";
+    const inputs = { base: "1800", hours: "10", standard: "208", multiplier: "1.5", rate: "", override: "",
+      allowance: "0", ss: "0", tax: "0", unpaid: "0", other: "0", employerRate: "12" };
+    const usdDraft = { id: "ps_test", period: "2027-01", staffId: "st_emp", status: "Draft", inputs, version: 1, paymentDate: "2027-01-31" };
+    const record = (id = usdDraft.id) => get(key).find(x => x.id === id);
+    const open = (who, id = usdDraft.id) => who.call("/api/payslip", { method: "POST", body: JSON.stringify({ id, download: true }) });
+    check(!(await hr.items(key, [usdDraft])).length, "USD draft saves");
+    const calc = record();
+    const officer = await session("hr-view@kii.test");
+    check(!(await officer.state())(key).length && (await officer.items(key, [{ ...usdDraft, id: "other", period: "2027-02" }])).length === 1,
+      "general HR and financial viewing permissions do not grant payroll access");
+    check((await hr.items(key, [usdDraft])).length === 1, "stale draft save rejected");
+    check(calc.overtime === 129.81 && calc.gross === 1929.81 && calc.totalDeductions === 0 && calc.net === 1929.81, "exact USD example stored");
+    check(Payslip.calculate({ ...inputs, rate: "0.01", hours: "1" }).overtime === 0.02, "half-cent overtime rounds up");
+    check(Payslip.calculate({ ...inputs, override: "40", reason: "Agreed amount", ss: "10", tax: "2.50", other: "1", unpaid: "5" }).net === 1821.5, "override and deductions");
+    check((await hr.items(key, [{ ...usdDraft, version: 2, inputs: { ...inputs, override: "40" } }])).length === 1, "manual overtime requires a reason");
+    check((await hr.items(key, [{ ...usdDraft, id: "duplicate" }])).length === 1, "employee-period uniqueness");
+    check(!(await open(emp)).ok && !(await open(oth)).ok, "draft is private");
+    check(!(await hr.items(key, [{ ...calc, status: "Verified", version: 2 }])).length, "verify individual statement");
+    check(!(await hr.items(key, [{ ...record(), status: "Issued", version: 3, net: 1 }])).length && record().net === 1929.81, "issue preserves verified amount");
+    const doc = await (await open(emp)).json();
+    check(!(await officer.state())(key).length && !(await open(officer)).ok, "general HR cannot open a released statement");
+    check((await fetch(BASE + "/api/payslip", { method: "POST", headers: { "X-KII": "1" }, body: JSON.stringify({ id: usdDraft.id }) })).status === 403, "no anonymous payslip access");
+    check(doc.slip.net === record().net && doc.ytd[2] === 1929.81 && !(await open(oth)).ok && !(await open(fin)).ok, "document source restricted and matches issued totals");
+    check((await hr.items(key, [], [usdDraft.id])).length === 1, "issued records cannot be deleted");
+    check(!(await hr.items(key, [{ ...record(), status: "Paid", net: 1 }])).length && record().net === 1929.81 && (await open(emp)).ok, "payment preserves values and access");
+    const revision = { ...usdDraft, id: "rev1", replaces: usdDraft.id, correctionReason: "Allowance adjustment", inputs: { ...inputs, allowance: "10" } };
+    for (const [version, status] of [[1, "Draft"], [2, "Verified"], [3, "Paid"]])
+      check(!(await hr.items(key, [{ ...revision, version, status }])).length, "revision " + status);
+    check(record().net === 1929.81 && record("rev1").net === 1939.81 && !Payslip.current(get(key)).some(r => r.id === usdDraft.id), "original is retained without double counting");
+    check(get("kii_ams_audit").some(e => e.action === "Payslip download" && e.detail === usdDraft.id), "document access audited");
     check(((await oth.state())("kii_ams_budgets") || []).length === 0 && ((await oth.state())("kii_ams_expenses") || []).length === 0,
       "ordinary staff see no budgets and only their own expenses");
     check((await oth.items("kii_ams_budgets", [{ id: "bud_x", name: "x", category: "Other", amount: 100, currency: "USD" }])).length === 1,

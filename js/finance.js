@@ -35,7 +35,7 @@ const finNextNo = () => `EXP-${new Date().getFullYear()}-${String(finGet(FINK.EX
 /* ---------- one row per thing awaiting payment, across every money stream ---------- */
 function finPayments() {
   const q = [];
-  hrGet(HRK.SLIPS).filter(s => s.status === "Issued").forEach(s => q.push({
+  hrPaymentSlips().filter(s => s.status === "Issued").forEach(s => q.push({
     type: "Payroll", title: `${s.name} — ${hrMonthName(s.period)}`, sub: `Net salary · ${s.period}`,
     amount: s.net, cur: s.currency, age: s.issuedAt || s.period, kind: "slip", id: s.id }));
   finGet(FINK.EXP).filter(x => x.status === "Approved").forEach(x => q.push({
@@ -52,7 +52,7 @@ function finPayments() {
 /* paid-out rows for the register / overview (newest first) */
 function finPaidRows(limit) {
   const rows = [];
-  hrGet(HRK.SLIPS).filter(s => s.status === "Paid").forEach(s => rows.push({
+  hrPaymentSlips().filter(s => s.status === "Paid").forEach(s => rows.push({
     type: "Payroll", title: `${s.name} — ${hrMonthName(s.period)}`, amount: s.net, cur: s.currency, at: s.paidAt || s.period, by: s.paidBy }));
   finGet(FINK.EXP).filter(x => x.status === "Paid").forEach(x => rows.push({
     type: "Expense", title: `${x.no} — ${x.title}`, amount: x.amount, cur: x.currency, at: x.paidAt || x.date, by: x.paidBy }));
@@ -67,7 +67,7 @@ function finPaidRows(limit) {
 function finSpend(cat, year, cur) {
   let n = 0;
   if (cat === "Payroll")
-    hrGet(HRK.SLIPS).filter(s => s.status === "Paid" && finYearOf(s.paidAt || s.period) === year && s.currency === cur).forEach(s => n += s.net || 0);
+    hrPaymentSlips().filter(s => s.status === "Paid" && finYearOf(s.paidAt || s.period) === year && s.currency === cur).forEach(s => n += s.net || 0);
   else if (cat === "Procurement")
     amsGetPrs().filter(p => p.status === "completed" && finYearOf(p.receipt?.at || p.updatedAt) === year && p.currency === cur).forEach(p => n += prTotal(p));
   else if (cat === "Support grants")
@@ -97,7 +97,7 @@ function viewFinance(el) {
 
 /* ----- overview ----- */
 function finTabOverview(body, manage) {
-  const slipsDue = hrGet(HRK.SLIPS).filter(s => s.status === "Issued");
+  const slipsDue = hrPaymentSlips().filter(s => s.status === "Issued");
   const committed = amsGetPrs().filter(p => ["purchase", "delivered", "hold"].includes(p.status));
   const expDue = finGet(FINK.EXP).filter(x => x.status === "Approved");
   const month = KII.today().slice(0, 7);

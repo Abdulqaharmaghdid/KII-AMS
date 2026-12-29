@@ -354,7 +354,7 @@ if (require.main === module && !process.argv.includes("--browser")) (async () =>
   check(recordA.budgetTotals.USD === 32100, "AMS totals in selected currency");
   check(recordA.uploads.some(f => f.name === "resume.pdf"), "Moved personal CV synchronized");
   check(recordA.applicationReview.length === 9, "Complete review snapshot synchronized");
-  const scripts = ["procurement", "applicant-view", "reports", "system", "hr", "hr-admin", "recruitment", "communications", "communications-view", "public-relations", "team-calendar", "workspace", "finance", "ext-relations", "admin"];
+  const scripts = ["procurement", "applicant-view", "reports", "system", "payslip", "payslip-pdf", "hr", "payslip-management", "hr-admin", "recruitment", "communications", "communications-view", "public-relations", "team-calendar", "workspace", "finance", "ext-relations", "admin"];
   a.eval(scripts.map(name => read(`js/${name}.js`)).join(";\n") + ";window.AdminApi = {tabApplication, tabFinancial: tabFin, reopenPortalApplication, tabMilestones, viewTeam};");
   // Master Admin manages the sector catalogue from Team & Roles.
   const teamBody = a.document.getElementById("amsContent");
