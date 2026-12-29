@@ -74,7 +74,8 @@ const put = (key, items) => db.prepare("INSERT OR REPLACE INTO kv VALUES (?,?,?,
     assert.equal(data.match(/\/Type \/Page\b/g).length, 1);
     const drawn = await emp.evaluate(() => window.drawn);
     assert.equal(drawn.filter(line => line === `KII  •  KURDISTAN INNOVATION INSTITUTE  •  ${slip.id}`).length, 3);
-    for (const label of [`Reference  ${slip.id}`, "1,800.00", "129.81", "1,929.81", "0.00", "USD  1,929.81", "PRIVATE & CONFIDENTIAL"]) assert(drawn.includes(label), label);
+    for (const label of [`Reference  ${slip.id}`, "1,800.00", "129.81", "1,929.81", "0.00", "USD  1,929.81",
+      "PRIVATE & CONFIDENTIAL", "Annual basic salary   21,600.00", "YTD gross   1,929.81", "YTD net   1,929.81"]) assert(drawn.includes(label), label);
     await page.reload();
     await page.selectOption("#salaryMonth", "02");
     assert.equal(await page.locator("[data-ref]").count(), 0);

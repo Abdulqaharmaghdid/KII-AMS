@@ -153,10 +153,13 @@ async function salaryDocument(s, ytd) {
   });
   if (p) text(p.override !== "" ? "Manual overtime adjustment applied" : p.rate !== "" ? "Custom hourly rate" :
     "Hourly rate shown rounded. Overtime uses the unrounded rate.", 38, 650, 8, grey, false, 518);
-  if (ytd) {
+  if (s.base || ytd) {
     box(38, 675, 519, 58, light);
-    text(`Year to date (${currency})`, 50, 696, 11, ink, true);
-    ["Gross", "Deductions", "Net"].forEach((label, i) => text(`${label}   ${fmt(ytd[i])}`, 50 + 169 * i, 718, 10, ink, false, 158));
+    text(`Annual summary (${currency})`, 50, 696, 11, ink, true);
+    const cells = s.base ? [["Annual basic salary", s.base * 12]] : [];
+    if (ytd) cells.push(["YTD gross", ytd[0]], ["YTD deductions", ytd[1]], ["YTD net", ytd[2]]);
+    const gap = 495 / cells.length;
+    cells.forEach(([label, n], i) => text(`${label}   ${fmt(n)}`, 50 + gap * i, 718, 10, ink, false, gap - 8));
   }
   if (s.replaces) text(`Replacement for ${s.replaces}`, 38, 750, 9, grey, false, 510);
   box(38, 762, 519, 0.7, rule);
